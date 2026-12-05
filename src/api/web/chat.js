@@ -14,6 +14,16 @@ const menu = byId("menu");
 const scrim = byId("scrim");
 const chatList = byId("chat-list");
 const token = byId("token");
+const library = byId("library");
+const libraryStatus = byId("library-status");
+const pdfInput = byId("pdf-input");
+const older = byId("older");
+const windowSize = 80;
+let visibleMessages = windowSize;
+let personal = [];
+let catalog = [];
+let scope = "sample";
+let storageFailed = false;
 
 const chats = [];
 let activeChat = makeChat();
@@ -21,7 +31,7 @@ let mode;
 let pending;
 
 function makeChat() {
-  return { messages: [] };
+  return { id: crypto.randomUUID(), messages: [], updated: Date.now() };
 }
 
 function setDrawer(open, returnFocus = false) {
@@ -89,6 +99,189 @@ function createPending() {
   return row;
 }
 
+function storageError() {
+  storageFailed = true;
+  byId("composer-note").textContent = "Browser storage is unavailable. Changes in this chat may be lost on reload.";
+}
+
+function saveChat(chat) {
+  chat.updated = Date.now();
+  agentLibrary.save("chats", chat).catch(storageError);
+}
+
+function libraryMessage(message, error = false) {
+  libraryStatus.textContent = message;
+  libraryStatus.dataset.error = String(error);
+}
+
+function setScope(value) {
+  scope = value === "personal" && personal.length ? "personal" : "sample";
+  agentLibrary.save("settings", { id: "scope", value: scope }).catch(storageError);
+  renderLibrary();
+}
+
+function pdfRow(name, details, options) {
+  const row = document.createElement("li");
+  const label = document.createElement("span");
+  label.className = "file-label";
+  label.textContent = name;
+  const metadata = document.createElement("span");
+  metadata.className = "file-details";
+  metadata.textContent = details;
+  label.append(metadata);
+  const actions = document.createElement("div");
+  actions.className = "file-actions";
+  if (options.url) {
+    const link = document.createElement("a");
+    link.href = options.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "Open PDF";
+    actions.append(link);
+  } else {
+    const download = document.createElement("button");
+    download.type = "button";
+    download.textContent = "Save copy";
+    download.addEventListener("click", () => {
+      const url = URL.createObjectURL(options.pdf.file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = options.pdf.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label", "Remove " + options.pdf.name);
+    remove.addEventListener("click", async () => {
+      try {
+        await agentLibrary.remove("pdfs", options.pdf.id);
+        personal = personal.filter((pdf) => pdf.id !== options.pdf.id);
+        setScope(scope);
+      } catch {
+        libraryMessage("This PDF could not be removed.", true);
+      }
+    });
+    actions.append(download, remove);
+  }
+  row.append(label, actions);
+  return row;
+}
+
+function renderLibrary() {
+  byId("library-total").textContent = String(catalog.length + personal.length);
+  byId("library-count").textContent = catalog.length + " sample PDFs · " + personal.length + " of your PDFs";
+  byId("sample-list").replaceChildren(...catalog.map((doc) =>
+    pdfRow(doc.title, doc.pages + " page", { url: doc.url })
+  ));
+  byId("personal-list").replaceChildren(...personal.map((pdf) =>
+    pdfRow(pdf.name, pdf.pages.length + " readable page" + (pdf.pages.length === 1 ? "" : "s"), { pdf })
+  ));
+  if (!personal.length) {
+    const empty = document.createElement("li");
+    empty.textContent = "No PDFs added yet.";
+    byId("personal-list").append(empty);
+  }
+  for (const option of library.querySelectorAll('input[name="scope"]')) {
+    option.checked = option.value === scope;
+    option.disabled = option.value === "personal" && !personal.length;
+  }
+  displayMode();
+}
+
+function displayMode() {
+  if (scope === "personal" && personal.length) {
+    modeLabel.dataset.mode = "personal";
+    modeLabel.textContent = "My PDFs · " + personal.length;
+    input.placeholder = "Ask about your PDFs…";
+    suggestions.hidden = true;
+    byId("access").hidden = true;
+    byId("welcome-copy").textContent = "Find relevant passages from the PDFs saved in your browser.";
+  } else if (mode) {
+    modeLabel.dataset.mode = mode;
+    modeLabel.textContent = mode === "sample" ? "Sample library" : "Document library";
+    suggestions.hidden = mode !== "sample";
+    byId("access").hidden = mode !== "rag";
+    input.placeholder = mode === "sample" ? "Ask about the sample documents…" : "Ask about your documents…";
+    byId("welcome-copy").textContent = mode === "sample"
+      ? "Explore the sample PDFs or add your own from Documents."
+      : "Get an answer and see the sources behind it.";
+  }
+  if (!storageFailed) byId("composer-note").textContent = "Chats are saved in this browser.";
+}
+
+async function loadLibrary() {
+  try {
+    const response = await fetch("/library", { signal: AbortSignal.timeout(8000) });
+    if (!response.ok) throw new Error("Library request failed");
+    const data = await response.json();
+    catalog = data.sample_documents;
+  } catch {
+    libraryMessage("The sample list could not be loaded.", true);
+  }
+  renderLibrary();
+}
+
+async function restore() {
+  try {
+    const [savedChats, savedPdfs, savedSettings] = await Promise.all([
+      agentLibrary.all("chats"), agentLibrary.all("pdfs"), agentLibrary.all("settings"),
+    ]);
+    const newChats = savedChats.filter((chat) => !chats.some((existing) => existing.id === chat.id));
+    chats.push(...newChats.filter((chat) => chat.messages.length));
+    chats.sort((a, b) => b.updated - a.updated);
+    personal = savedPdfs;
+    if (!activeChat.messages.length && chats.length) activeChat = chats[0];
+    if (personal.length && savedSettings.some((setting) => setting.id === "scope" && setting.value === "personal")) {
+      scope = "personal";
+    }
+    renderChats();
+    renderMessages();
+    renderLibrary();
+  } catch {
+    storageError();
+    libraryMessage("Browser storage is unavailable.", true);
+  }
+}
+
+async function addPdfs(files) {
+  const add = byId("add-pdfs");
+  add.disabled = true;
+  let imported = 0;
+  const issues = [];
+  try {
+    for (const file of files) {
+      libraryMessage("Reading " + file.name + "…");
+      try {
+        if (!file.name.toLowerCase().endsWith(".pdf")) throw new Error("Choose a PDF file.");
+        if (file.size > 4 * 1024 * 1024) throw new Error("PDF exceeds 4 MiB.");
+        const body = new FormData();
+        body.append("file", file);
+        const response = await fetch("/pdf/text", {
+          method: "POST", body, signal: AbortSignal.timeout(45000),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.pages?.length) {
+          throw new Error(typeof data.detail === "string" ? data.detail : "Could not read the PDF.");
+        }
+        const pdf = { id: crypto.randomUUID(), name: file.name, file, pages: data.pages };
+        await agentLibrary.save("pdfs", pdf);
+        personal.push(pdf);
+        imported += 1;
+      } catch (error) {
+        issues.push(file.name + ": " + error.message);
+      }
+    }
+    if (imported) setScope("personal");
+    const status = imported ? imported + (imported === 1 ? " PDF saved." : " PDFs saved.") : "";
+    libraryMessage([status, ...issues].filter(Boolean).join(" "), issues.length > 0);
+  } finally {
+    add.disabled = false;
+    pdfInput.value = "";
+  }
+}
+
 function renderChats() {
   chatList.replaceChildren();
   for (const chat of chats) {
@@ -102,24 +295,35 @@ function renderChats() {
   }
 }
 
-function renderMessages() {
+function renderMessages(scrollToEnd = true) {
   const hasMessages = activeChat.messages.length > 0;
   welcome.hidden = hasMessages;
-  const entries = activeChat.messages;
+  older.hidden = activeChat.messages.length <= visibleMessages;
+  const previousHeight = conversation.scrollHeight;
+  const previousTop = conversation.scrollTop;
+  const entries = activeChat.messages.slice(-visibleMessages);
   messages.replaceChildren(...entries.map((entry, index) =>
     createMessage(index === entries.length - 1 ? entry : { ...entry, retry: undefined })
   ));
   if (pending?.chat === activeChat) messages.append(createPending());
-  conversation.scrollTop = hasMessages ? conversation.scrollHeight : 0;
+  conversation.scrollTop = scrollToEnd
+    ? (hasMessages ? conversation.scrollHeight : 0)
+    : previousTop + conversation.scrollHeight - previousHeight;
   updateSend();
 }
 
 function switchChat(chat) {
   if (pending) {
-    pending.controller.abort();
+    const cancelled = pending;
+    cancelled.controller.abort();
     pending = undefined;
+    cancelled.chat.messages.push({
+      role: "assistant", text: "This answer was interrupted.", error: true, retry: cancelled.question,
+    });
+    saveChat(cancelled.chat);
   }
   activeChat = chat;
+  visibleMessages = windowSize;
   input.value = "";
   setDrawer(false);
   renderChats();
@@ -131,12 +335,13 @@ async function ask(question, retry = false) {
   if (pending || !question) return;
   const chat = activeChat;
   if (retry) chat.messages.pop();
-  else chat.messages.push({ role: "user", text: question });
+  else chat.messages.push({ role: "user", text: question, scope });
   if (!chats.includes(chat)) chats.unshift(chat);
   input.value = "";
 
   const controller = new AbortController();
-  pending = { chat, controller };
+  pending = { chat, controller, question };
+  saveChat(chat);
   renderChats();
   renderMessages();
   const headers = { "Content-Type": "application/json" };
@@ -144,11 +349,28 @@ async function ask(question, retry = false) {
     headers.Authorization = "Bearer " + token.value.trim();
   }
 
+  const scopeAtSend = scope;
+  const earlier = chat.messages.slice(0, -1);
+  const history = earlier.filter((entry) =>
+    entry.role === "user" && (!entry.scope || entry.scope === scopeAtSend)
+  ).slice(-7).map((entry) => entry.text);
+  if (scopeAtSend === "sample" && mode === "sample") {
+    const lastSourced = earlier.findLast((entry, index) =>
+      entry.role === "assistant" && entry.sources?.length &&
+      earlier[index - 1]?.scope === "sample"
+    );
+    if (lastSourced) history.unshift(lastSourced.sources.join(" ").slice(0, 2000));
+  }
   try {
+    if (scopeAtSend === "personal") {
+      const answer = agentLibrary.answer(question, history, personal);
+      chat.messages.push({ role: "assistant", text: answer.answer, sources: answer.sources });
+      return;
+    }
     const response = await fetch("/query", {
       method: "POST",
       headers,
-      body: JSON.stringify({ query: question }),
+      body: JSON.stringify({ query: question, history }),
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65000)]),
     });
     const data = await response.json();
@@ -173,6 +395,7 @@ async function ask(question, retry = false) {
   } finally {
     if (pending?.controller === controller) {
       pending = undefined;
+      saveChat(chat);
       renderMessages();
     }
   }
@@ -185,17 +408,13 @@ async function checkMode() {
     const health = await response.json();
     if (!["sample", "rag"].includes(health.mode)) throw new Error("Unknown mode");
     mode = health.mode;
-    modeLabel.dataset.mode = mode;
-    modeLabel.textContent = mode === "sample" ? "Sample library" : "Document library";
-    suggestions.hidden = mode !== "sample";
-    byId("access").hidden = mode !== "rag";
-    if (mode === "sample") {
-      byId("welcome-copy").textContent = "Explore sample policies for returns, shipping, and support. Every supported answer shows its source.";
-      input.placeholder = "Ask about the sample documents…";
-    }
+    displayMode();
   } catch {
-    modeLabel.dataset.mode = "offline";
-    modeLabel.textContent = "Connection unavailable";
+    if (scope === "personal" && personal.length) displayMode();
+    else {
+      modeLabel.dataset.mode = "offline";
+      modeLabel.textContent = "Connection unavailable";
+    }
   }
 }
 
@@ -220,4 +439,18 @@ scrim.addEventListener("click", () => setDrawer(false, true));
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && menu.getAttribute("aria-expanded") === "true") setDrawer(false, true);
 });
+byId("open-library").addEventListener("click", () => {
+  setDrawer(false);
+  library.showModal();
+  renderLibrary();
+});
+byId("add-pdfs").addEventListener("click", () => pdfInput.click());
+pdfInput.addEventListener("change", () => addPdfs([...pdfInput.files]));
+byId("library-scope").addEventListener("change", (event) => setScope(event.target.value));
+older.addEventListener("click", () => {
+  visibleMessages += windowSize;
+  renderMessages(false);
+});
+restore();
 checkMode();
+loadLibrary();

@@ -4,6 +4,7 @@ from typing import Annotated, TypedDict
 
 class AgentState(TypedDict, total=False):
     query: str
+    history: list[str]
     refined_query: str
     retrieved_docs: list[dict]
     reranked_docs: list[dict]

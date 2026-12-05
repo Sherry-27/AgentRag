@@ -31,6 +31,7 @@ def test_sample_routes():
     assert "chat-assets/chat.js" in root.text
     assert client.get("/chat-assets/chat.css").status_code == 200
     assert client.get("/chat-assets/chat.js").status_code == 200
+    assert client.get("/chat-assets/library.js").status_code == 200
     assert client.get("/docs").status_code == 200
     assert client.get("/health").json()["mode"] == "sample"
     response = client.post("/query", json={"query": "What is the returns window?"})
@@ -133,3 +134,38 @@ def test_upload_validates_and_indexes_pdf_without_clearing_collection(monkeypatc
     points, _ = database.scroll(embedder.collection_name())
     assert {point.payload["source"] for point in points} == {"returns.pdf", "shipping.pdf"}
     assert len(points) == 2
+
+
+def test_sample_follow_up_uses_preceding_topic():
+    body = {"query": "How many days is that?", "history": ["What is the returns window?"]}
+    response = client.post("/query", json=body)
+    assert response.status_code == 200
+    assert "30 days" in response.json()["answer"]
+    assert response.json()["sources"] == ["Sample returns policy (p.1)"]
+    body = {"query": "Do weekends count?", "history": ["How long does shipping take?"]}
+    response = client.post("/query", json=body)
+    assert "Weekends do not count" in response.json()["answer"]
+    assert response.json()["sources"] == ["Sample shipping guide (p.1)"]
+
+
+def test_sample_library_contains_three_real_pdf_files():
+    documents = client.get("/library").json()["sample_documents"]
+    assert {doc["id"] for doc in documents} == {"returns", "shipping", "support"}
+    for document in documents:
+        response = client.get(document["url"])
+        assert response.status_code == 200
+        with pymupdf.open(stream=response.content, filetype="pdf") as pdf:
+            assert len(pdf) == document["pages"]
+            assert document["title"] in " ".join(pdf[0].get_text().split())
+
+
+def test_pdf_text_endpoint_extracts_readable_pages_and_rejects_invalid_files():
+    with pymupdf.open() as fixture:
+        fixture.new_page()
+        fixture.new_page().insert_text((30, 60), "Aurora warranty lasts 18 months.")
+        pdf = fixture.tobytes()
+    response = client.post("/pdf/text", files={"file": ("warranty.pdf", pdf, "application/pdf")})
+    assert response.status_code == 200
+    assert response.json() == {"pages": [{"number": 2, "text": "Aurora warranty lasts 18 months."}]}
+    invalid = client.post("/pdf/text", files={"file": ("other.pdf", b"invalid", "application/pdf")})
+    assert invalid.status_code == 400

@@ -12,7 +12,9 @@ class DocumentLoader:
     def __init__(self, docs_path: str):
         self.docs_path = Path(docs_path)
 
-    def load_pdf(self, path: Path, *, source=None, max_pages=None) -> list[Document]:
+    def load_pdf(
+        self, path: Path, *, source=None, max_pages=None, max_chars=None, first_page=0,
+    ) -> list[Document]:
         try:
             with pymupdf.open(path, filetype="pdf") as pdf:
                 if pdf.needs_pass:
@@ -20,8 +22,12 @@ class DocumentLoader:
                 if max_pages is not None and len(pdf) > max_pages:
                     raise InvalidPDF(f"PDF exceeds {max_pages} pages")
                 docs = []
-                for index, page in enumerate(pdf):
+                extracted = 0
+                for index, page in enumerate(pdf, first_page):
                     text = page.get_text().strip()
+                    extracted += len(text)
+                    if max_chars is not None and extracted > max_chars:
+                        raise InvalidPDF("PDF has too much text. Split it into smaller PDFs.")
                     if text:
                         docs.append(Document(
                             page_content=text,

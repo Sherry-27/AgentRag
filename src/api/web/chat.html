@@ -10,6 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/chat-assets/chat.css">
+  <script src="/chat-assets/library.js" defer></script>
   <script src="/chat-assets/chat.js" defer></script>
 </head>
 <body>
@@ -18,6 +19,7 @@
     <aside class="sidebar" id="sidebar">
       <div class="brand"><span class="mark" aria-hidden="true">✳</span><span>AgentRAG</span></div>
       <button type="button" class="new-chat" id="new-chat"><span aria-hidden="true">＋</span> New chat</button>
+      <button type="button" class="library-button" id="open-library">Documents <span id="library-total">—</span></button>
       <section class="history" aria-label="Chat history">
         <h2>Chats</h2>
         <div id="chat-list"></div>
@@ -47,6 +49,7 @@
             <button type="button" data-prompt="When is support open?"><span class="suggestion-icon" aria-hidden="true">◷</span><span>When is support open?</span><span class="arrow" aria-hidden="true">↗</span></button>
           </div>
         </div>
+        <button type="button" id="older" class="older" hidden>Show older messages</button>
         <div class="messages" id="messages" role="log" aria-live="polite" aria-label="Chat messages"></div>
       </section>
       <div class="composer-area">
@@ -64,5 +67,34 @@
       </div>
     </main>
   </div>
+  <dialog class="library-dialog" id="library" aria-labelledby="library-title">
+    <div class="library-header">
+      <div>
+        <h2 id="library-title">Document library</h2>
+        <p id="library-count">Loading document count…</p>
+      </div>
+      <form method="dialog"><button class="close-library" aria-label="Close documents">×</button></form>
+    </div>
+    <fieldset id="library-scope">
+      <legend>Search in</legend>
+      <label><input type="radio" name="scope" value="sample" checked> Sample PDFs</label>
+      <label><input type="radio" name="scope" value="personal" disabled> My PDFs</label>
+    </fieldset>
+    <section class="library-section" aria-labelledby="personal-title">
+      <div class="library-section-title">
+        <h3 id="personal-title">My PDFs</h3>
+        <button type="button" class="upload-button" id="add-pdfs">Add PDFs</button>
+        <input class="sr-only" type="file" id="pdf-input" multiple accept=".pdf,application/pdf" tabindex="-1">
+      </div>
+      <p class="library-hint">Up to 4 MiB per PDF. Use PDFs with selectable text.</p>
+      <p class="library-status" id="library-status" aria-live="polite"></p>
+      <ul id="personal-list" class="library-list"></ul>
+    </section>
+    <section class="library-section" aria-labelledby="sample-title">
+      <h3 id="sample-title">Sample PDFs</h3>
+      <ul id="sample-list" class="library-list"></ul>
+    </section>
+    <p class="library-hint">PDFs and chats are saved in this browser. The server extracts the PDF text when you add a file.</p>
+  </dialog>
 </body>
 </html>

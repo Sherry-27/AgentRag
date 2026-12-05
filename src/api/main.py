@@ -1,6 +1,7 @@
 import logging
 import os
 import secrets
+from typing import Annotated
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -12,11 +13,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from src.api.demo import demo_query
+from src.api.demo import demo_query, sample_catalog
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 logger = logging.getLogger(__name__)
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 MAX_UPLOAD_BYTES = 4 * 1024 * 1024
 bearer = HTTPBearer(auto_error=False)
 WEB_ROOT = Path(__file__).with_name("web")
@@ -40,6 +41,7 @@ app.mount("/chat-assets", StaticFiles(directory=WEB_ROOT), name="chat-assets")
 
 class QueryRequest(BaseModel):
     query: str = Field(max_length=2000, examples=["What is the returns window?"])
+    history: list[Annotated[str, Field(max_length=2000)]] = Field(default_factory=list, max_length=8)
 
 
 class QueryResponse(BaseModel):
@@ -91,7 +93,7 @@ def query_documents(
         raise HTTPException(status_code=400, detail="Query cannot be empty")
     mode = current_mode()
     if mode == "sample":
-        return demo_query(question)
+        return demo_query(question, request.history)
     if mode != "rag":
         raise HTTPException(status_code=503, detail="Query mode is not configured")
     if os.getenv("VERCEL") or os.getenv("AGENTRAG_QUERY_TOKEN"):
@@ -102,10 +104,48 @@ def query_documents(
     from src.agent.graph import run_agent
 
     try:
-        return run_agent(question)
+        return run_agent(question, history=request.history)
     except Exception as exc:
         logger.warning("Query failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=502, detail="The document query could not be completed") from None
+
+
+def read_pdf_upload(file: UploadFile) -> bytes:
+    name = file.filename or ""
+    if not name.lower().endswith(".pdf") or "/" in name or "\\" in name or len(name) > 200:
+        raise HTTPException(status_code=400, detail="A plain PDF filename is required")
+
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="PDF exceeds 4 MiB")
+    if not content.startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="Invalid PDF file")
+    return content
+
+
+@app.get("/library")
+def library():
+    return {"sample_documents": sample_catalog()}
+
+
+@app.post("/pdf/text")
+def read_pdf_text(file: UploadFile = File(...)):
+    """Extract pages for a private browser library without indexing them."""
+    content = read_pdf_upload(file)
+    from src.ingestion.loader import DocumentLoader, InvalidPDF
+
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "upload.pdf"
+        path.write_bytes(content)
+        try:
+            pages = DocumentLoader(directory).load_pdf(
+                path, max_pages=120, max_chars=250_000, first_page=1,
+            )
+        except InvalidPDF as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if not pages:
+        raise HTTPException(status_code=422, detail="This PDF has no selectable text. Use a PDF with a text layer.")
+    return {"pages": [{"number": page.metadata["page"], "text": page.page_content} for page in pages]}
 
 
 @app.post("/upload")
@@ -116,15 +156,8 @@ def upload_document(
     if current_mode() != "rag":
         raise HTTPException(status_code=503, detail="PDF ingestion is unavailable in this mode")
     require_token("AGENTRAG_UPLOAD_TOKEN", credentials)
-    name = file.filename or ""
-    if not name.lower().endswith(".pdf") or "/" in name or "\\" in name or len(name) > 200:
-        raise HTTPException(status_code=400, detail="A plain PDF filename is required")
-
-    content = file.file.read(MAX_UPLOAD_BYTES + 1)
-    if len(content) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="PDF exceeds 4 MiB")
-    if not content.startswith(b"%PDF-"):
-        raise HTTPException(status_code=400, detail="Invalid PDF file")
+    content = read_pdf_upload(file)
+    name = file.filename
 
     from src.ingestion.chunker import SemanticChunker
     from src.ingestion.embedder import QdrantEmbedder

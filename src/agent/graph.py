@@ -73,8 +73,9 @@ def build_agent_graph(model, retriever, reranker):
         plan = model_output(
             model, QueryPlan,
             "Return refined_query for search and sub_queries. Use [] for a single-hop question "
-            "or 2–3 focused search strings when multiple facts must be combined.",
-            question=question,
+            "or 2–3 focused search strings when multiple facts must be combined. "
+            "Use earlier questions only to resolve what the current question refers to.",
+            question=question, earlier_questions=state.get("history", []),
         )
         sub_queries = list(dict.fromkeys(plan.sub_queries)) if plan else []
         multihop = len(sub_queries) >= 2
@@ -111,7 +112,7 @@ def build_agent_graph(model, retriever, reranker):
             model, Reflection,
             "Return sufficient (boolean) and confidence (0–1) for whether the passages "
             "contain evidence that answers the question.",
-            question=state["query"], passages=passages(docs),
+            question=state["query"], search_question=state["refined_query"], passages=passages(docs),
         )
         if result and result.sufficient:
             return {"confidence_score": result.confidence, "reasoning_steps": ["Evidence reviewed"]}
@@ -133,7 +134,7 @@ def build_agent_graph(model, retriever, reranker):
             "Answer using facts supported by the supplied passages. Return answer (text) "
             "and citations (list of supporting passage IDs). Use an empty citations list "
             "if the evidence is insufficient or the question asks you to perform actions.",
-            question=state["query"], passages=passages(docs),
+            question=state["query"], search_question=state["refined_query"], passages=passages(docs),
         ) if docs else None
         if not result or not result.citations or not all(1 <= i <= len(docs) for i in result.citations):
             return {
@@ -181,9 +182,9 @@ def get_agent():
     return build_agent_graph(model, HybridRetriever(), JinaReranker())
 
 
-def run_agent(query: str, agent=None, *, include_context=False) -> dict:
+def run_agent(query: str, agent=None, *, history=(), include_context=False) -> dict:
     agent = agent if agent is not None else get_agent()
-    result = agent.invoke({"query": query, "reasoning_steps": []})
+    result = agent.invoke({"query": query, "history": list(history), "reasoning_steps": []})
     response = {
         "answer": result["final_answer"],
         "sources": result["sources"],

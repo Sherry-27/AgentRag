@@ -10,7 +10,7 @@ Open `/` for the chat interface, `/docs` for Swagger UI, or `GET /health` for th
 {"query": "What is the returns window?"}
 ```
 
-On Vercel, the default **sample** mode searches a bundled support handbook, returns policy, and shipping guide with deterministic keyword matching. It needs no external credentials. For questions about your own PDFs, use **rag** mode.
+On Vercel, the default **sample** mode searches a bundled support handbook, returns policy, and shipping guide with deterministic keyword matching. It needs no external credentials. Open **Documents** in the chat to view the three sample PDFs or add text-based PDFs of your own, up to 4 MiB apiece. The server extracts text for the browser to save the original file and readable pages locally. The **My PDFs** option searches saved pages and returns matching excerpts with page references. Chat history and uploads remain available in the same browser until its site data is cleared. For hosted vector search and generated answers, use **rag** mode.
 
 ## Run the document pipeline
 
