@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf9f6">
+  <meta name="description" content="Ask AgentRAG a question and see the documents behind its answer.">
+  <title>AgentRAG · Document chat</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/chat-assets/chat.css">
+  <script src="/chat-assets/chat.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#composer-input">Skip to chat</a>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand"><span class="mark" aria-hidden="true">✳</span><span>AgentRAG</span></div>
+      <button type="button" class="new-chat" id="new-chat"><span aria-hidden="true">＋</span> New chat</button>
+      <section class="history" aria-label="Chat history">
+        <h2>Chats</h2>
+        <div id="chat-list"></div>
+      </section>
+      <div class="sidebar-footer">
+        <a href="/docs" target="_blank" rel="noopener">API documentation <span aria-hidden="true">↗</span></a>
+      </div>
+    </aside>
+    <button type="button" class="scrim" id="scrim" aria-label="Close chat history" hidden></button>
+    <main class="chat">
+      <header class="topbar">
+        <div class="topbar-title">
+          <button type="button" class="menu" id="menu" aria-expanded="false" aria-controls="sidebar" aria-label="Toggle chat history"><span aria-hidden="true">☰</span></button>
+          <span>Document chat</span>
+        </div>
+        <span class="mode" id="mode" role="status">Connecting…</span>
+      </header>
+      <noscript><p class="noscript">Enable JavaScript to use the chat. The <a href="/docs">API documentation</a> is also available.</p></noscript>
+      <section class="conversation" id="conversation" aria-label="Conversation">
+        <div class="welcome" id="welcome">
+          <div class="hero-icon" aria-hidden="true"><span>✳</span></div>
+          <h1>Ask your <em>documents.</em></h1>
+          <p id="welcome-copy">Get an answer and see the sources behind it.</p>
+          <div class="suggestions" id="suggestions" aria-label="Suggested questions" hidden>
+            <button type="button" data-prompt="What is the returns window?"><span class="suggestion-icon" aria-hidden="true">↶</span><span>What is the returns window?</span><span class="arrow" aria-hidden="true">↗</span></button>
+            <button type="button" data-prompt="How long does standard shipping take?"><span class="suggestion-icon" aria-hidden="true">→</span><span>How long does shipping take?</span><span class="arrow" aria-hidden="true">↗</span></button>
+            <button type="button" data-prompt="When is support open?"><span class="suggestion-icon" aria-hidden="true">◷</span><span>When is support open?</span><span class="arrow" aria-hidden="true">↗</span></button>
+          </div>
+        </div>
+        <div class="messages" id="messages" role="log" aria-live="polite" aria-label="Chat messages"></div>
+      </section>
+      <div class="composer-area">
+        <details class="access" id="access" hidden>
+          <summary>Document access</summary>
+          <label for="token">Access token</label>
+          <input type="password" id="token" autocomplete="off" spellcheck="false">
+        </details>
+        <form class="composer" id="composer">
+          <label class="sr-only" for="composer-input">Ask a question</label>
+          <textarea id="composer-input" rows="1" maxlength="2000" placeholder="Ask about your documents…" required></textarea>
+          <button class="send" id="send" type="submit" aria-label="Send question" disabled><span aria-hidden="true">↑</span></button>
+        </form>
+        <p class="composer-note" id="composer-note">Answers include source references when available.</p>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

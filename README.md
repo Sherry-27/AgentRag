@@ -4,7 +4,7 @@ AgentRAG is a FastAPI service for asking questions about PDFs. Its LangGraph wor
 
 ## Try the API
 
-Open `/docs` for Swagger UI or check `GET /health` for the running mode. Submit a question to `POST /query`:
+Open `/` for the chat interface, `/docs` for Swagger UI, or `GET /health` for the running mode. Submit a question to `POST /query`:
 
 ```json
 {"query": "What is the returns window?"}

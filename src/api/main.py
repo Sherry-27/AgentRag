@@ -7,17 +7,19 @@ from tempfile import TemporaryDirectory
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from src.api.demo import demo_query
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 logger = logging.getLogger(__name__)
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 MAX_UPLOAD_BYTES = 4 * 1024 * 1024
 bearer = HTTPBearer(auto_error=False)
+WEB_ROOT = Path(__file__).with_name("web")
 app = FastAPI(
     title="AgentRAG API",
     version=VERSION,
@@ -31,6 +33,9 @@ if origins:
         CORSMiddleware, allow_origins=origins,
         allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"],
     )
+
+
+app.mount("/chat-assets", StaticFiles(directory=WEB_ROOT), name="chat-assets")
 
 
 class QueryRequest(BaseModel):
@@ -66,7 +71,15 @@ def require_token(name: str, credentials: HTTPAuthorizationCredentials | None):
 
 @app.get("/", include_in_schema=False)
 def index():
-    return RedirectResponse("/docs")
+    return FileResponse(
+        WEB_ROOT / "chat.html",
+        headers={
+            "Content-Security-Policy": "default-src 'self'; "
+            "style-src 'self' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com; "
+            "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        },
+    )
 
 
 @app.post("/query", response_model=QueryResponse)

@@ -25,7 +25,13 @@ def clean_environment(monkeypatch):
 
 
 def test_sample_routes():
-    assert client.get("/").url.path == "/docs"
+    root = client.get("/")
+    assert root.status_code == 200
+    assert "Ask your" in root.text
+    assert "chat-assets/chat.js" in root.text
+    assert client.get("/chat-assets/chat.css").status_code == 200
+    assert client.get("/chat-assets/chat.js").status_code == 200
+    assert client.get("/docs").status_code == 200
     assert client.get("/health").json()["mode"] == "sample"
     response = client.post("/query", json={"query": "What is the returns window?"})
     assert response.status_code == 200
