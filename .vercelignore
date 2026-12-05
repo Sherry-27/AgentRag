@@ -1,0 +1,5 @@
+.env
+.env.*
+tests/
+data/
+requirements-evaluation.txt

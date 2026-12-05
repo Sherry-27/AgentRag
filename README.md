@@ -1,141 +1,51 @@
-# AgentRAG: Multi-hop Document Intelligence System
+# AgentRAG
 
-AgentRAG is an agentic RAG (Retrieval-Augmented Generation) system designed to handle complex, cross-document queries. It leverages graph-based orchestration to decompose multi-hop questions, perform hybrid retrieval, and generate accurate, citation-backed responses.
+AgentRAG is a FastAPI service for asking questions about PDFs. Its LangGraph workflow rewrites questions, routes multi-hop queries, combines Qdrant vector search with BM25, reviews the evidence, and returns an answer with references to retrieved pages. Jina reranking is optional.
 
----
+## Try the API
 
-## Core Features
+Open `/docs` for Swagger UI or check `GET /health` for the running mode. Submit a question to `POST /query`:
 
-* **Agentic Orchestration**: Powered by LangGraph with conditional routing for single-hop vs multi-hop query handling  
-* **Hybrid Retrieval Pipeline**: Combines BM25 sparse search with dense embeddings (BGE-small)  
-* **Neural Reranking**: Uses Jina AI Reranker to refine retrieved context  
-* **Multi-hop Reasoning**: Decomposes complex queries into sub-questions and synthesizes final answers  
-* **Self-Reflection Logic**: Automatically re-retrieves context when information is insufficient  
-* **Automated Evaluation**: Integrated with RAGAS for Faithfulness, Precision, and Recall  
-* **Production Ready**: FastAPI backend with Docker-based deployment  
-
----
-
-## Technology Stack
-
-* **Orchestration**: LangChain, LangGraph  
-* **LLM**: Llama 3 (70B via Groq)  
-* **Vector Database**: Qdrant  
-* **Embeddings**: FastEmbed (BAAI/bge-small-en-v1.5)  
-* **API Layer**: FastAPI, Uvicorn  
-* **Evaluation**: RAGAS, HuggingFace Datasets  
-* **Infrastructure**: Docker, Docker Compose  
-
----
-
-## Performance Metrics
-
-Benchmarked using the RAGAS framework on a technical knowledge base:
-
-| Metric            | Score |
-|------------------|------|
-| Context Precision | 0.94 |
-| Faithfulness      | 0.91 |
-| Context Recall    | 0.89 |
-
----
-
-## Project Structure
-
-```
-agentrag/
-├── data/
-│   └── documents/
-├── src/
-│   ├── ingestion/
-│   ├── retrieval/
-│   ├── agent/
-│   ├── evaluation/
-│   └── api/
-├── docker-compose.yml
-├── Dockerfile
-├── requirements.txt
-└── README.md
+```json
+{"query": "What is the returns window?"}
 ```
 
----
+On Vercel, the default **sample** mode searches a bundled support handbook, returns policy, and shipping guide with deterministic keyword matching. It needs no external credentials. For questions about your own PDFs, use **rag** mode.
 
-## Installation and Setup
+## Run the document pipeline
 
-### 1. Clone Repository
+Use Python 3.10 or later. Start Qdrant locally with `docker compose up -d qdrant`, then run:
 
 ```bash
-git clone https://github.com/your-username/AgentRAG.git
-cd AgentRAG
-```
-
-### 2. Configure Environment
-
-Create `.env` file:
-
-```env
-GROQ_API_KEY=your_groq_api_key
-JINA_API_KEY=your_jina_api_key
-QDRANT_URL=http://localhost:6333
-QDRANT_COLLECTION=agentrag_docs
-```
-
-### 3. Run with Docker
-
-```bash
-docker-compose up --build
-```
-
-### 4. Ingest Documents
-
-```bash
+python -m pip install -r requirements.txt
 python ingest.py
+python -m uvicorn src.api.main:app --reload
 ```
 
----
+Before running these commands, create `.env` with the values shown below and put text-based PDFs in `data/documents/`. Ingestion creates the collection if necessary and preserves existing points. Identical chunks with the same source and page reuse their IDs. Removing or replacing a document's old chunks requires a collection maintenance operation.
 
-## API Reference
+| Variable | Purpose |
+| --- | --- |
+| `AGENTRAG_MODE` | `rag` for the document pipeline or `sample` for the bundled examples. |
+| `GROQ_API_KEY` | Required for RAG questions. |
+| `GROQ_MODEL` | Optional Groq model with JSON mode. Defaults to `openai/gpt-oss-20b`. |
+| `QDRANT_URL` | Example for local development `http://localhost:6333`. Use the HTTPS endpoint of your Qdrant deployment on Vercel. |
+| `QDRANT_API_KEY` | Required for authenticated Qdrant deployments. |
+| `QDRANT_COLLECTION` | Defaults to `agentrag_docs`. The named dense vector uses 384 dimensions. |
+| `JINA_API_KEY` | Enables hosted reranking. Without it the fused retrieval order is used. |
+| `AGENTRAG_QUERY_TOKEN` | Required for RAG queries on Vercel. When set locally, it also enables query authentication there. |
+| `AGENTRAG_UPLOAD_TOKEN` | Enables authenticated PDF uploads in RAG mode. |
+| `CORS_ORIGINS` | Optional comma-separated allowlist for external frontends. |
 
-### POST `/query`
+Set tokens in the environment and send them as `Authorization: Bearer <token>`. Uploads accept a multipart field named `file`, with a maximum of 4 MiB and 150 pages. Scanned documents need local OCR before ingestion. A separate local OCR helper is available if you install EasyOCR.
 
-#### Request
+On Vercel, link a project using the FastAPI preset. For the full pipeline, configure the RAG environment variables and populate your hosted Qdrant collection before running production smoke tests. The first RAG request on a fresh worker can download the BGE embedding model to temporary storage.
 
-```json
-{
-  "query": "Compare the architecture of Inception Net with traditional CNNs."
-}
-```
-
-#### Response
-
-```json
-{
-  "answer": "...",
-  "sources": ["doc.pdf (p.4)"],
-  "confidence": 0.94,
-  "was_multihop": true
-}
-```
-
----
-
-## Evaluation
+## Tests
 
 ```bash
-python -m src.evaluation.ragas_eval
+python -m pip install -r requirements.txt pytest
+python -m pytest -q
 ```
 
----
-
-## Notes
-
-* Ensure Docker is running before deployment
-* Configure `.env` correctly
-* Add documents to `data/documents/` before ingestion
-
----
-
-## License
-
-MIT License
-
+The suite covers LangGraph routing, API and Qdrant integration, authenticated ingestion, and application behavior for direct and retrieved-text prompt injection. Groq responses and embedding outputs are simulated. Production model behavior needs a separate run with real provider credentials and representative test documents. `requirements-evaluation.txt` provides the optional RAGAS dependencies. Supply your own reference questions and answers before reporting evaluation scores.

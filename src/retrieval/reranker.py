@@ -1,5 +1,9 @@
-import httpx
+import logging
 import os
+
+import httpx
+
+logger = logging.getLogger(__name__)
 
 
 class JinaReranker:
@@ -9,32 +13,27 @@ class JinaReranker:
         self.url = "https://api.jina.ai/v1/rerank"
 
     def rerank(self, query: str, documents: list[dict]) -> list[dict]:
-        """Rerank documents using Jina AI — multilingual model"""
-        if not documents:
-            return []
+        if not documents or not self.api_key:
+            return documents[:self.top_n]
 
-        texts = [doc["text"] for doc in documents]
-
-        response = httpx.post(
-            self.url,
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json"
-            },
-            json={
-                "model": "jina-reranker-v2-base-multilingual",
-                "query": query,
-                "documents": texts,
-                "top_n": self.top_n
-            },
-            timeout=30
-        )
-
-        results = response.json()
-        reranked = []
-        for item in results["results"]:
-            doc = documents[item["index"]].copy()
-            doc["rerank_score"] = item["relevance_score"]
-            reranked.append(doc)
-
-        return reranked
+        try:
+            response = httpx.post(
+                self.url, headers={"Authorization": f"Bearer {self.api_key}"},
+                json={
+                    "model": "jina-reranker-v2-base-multilingual",
+                    "query": query,
+                    "documents": [doc["text"][:2000] for doc in documents],
+                    "top_n": min(self.top_n, len(documents)),
+                },
+                timeout=5,
+            )
+            response.raise_for_status()
+            reranked = [
+                {**documents[item["index"]], "rerank_score": item["relevance_score"]}
+                for item in response.json()["results"]
+                if type(item["index"]) is int and 0 <= item["index"] < len(documents)
+            ]
+            return reranked[:self.top_n] or documents[:self.top_n]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            logger.warning("Reranker unavailable (%s)", type(exc).__name__)
+            return documents[:self.top_n]

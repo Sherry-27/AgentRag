@@ -28,7 +28,7 @@ def run_evaluation():
 
     print("Running agent on test cases...")
     for case in TEST_CASES:
-        result = run_agent(case["question"])
+        result = run_agent(case["question"], include_context=True)
         questions.append(case["question"])
         answers.append(result["answer"])
         contexts.append([doc["text"] for doc in result.get("reranked_docs", [])])

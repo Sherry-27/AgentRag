@@ -1,6 +1,6 @@
-# ingest.py
+from pathlib import Path
 from dotenv import load_dotenv
-load_dotenv()
+load_dotenv(Path(__file__).with_name(".env"))
 from src.ingestion.loader import DocumentLoader
 from src.ingestion.chunker import SemanticChunker
 from src.ingestion.embedder import QdrantEmbedder

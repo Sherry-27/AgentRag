@@ -1,96 +1,96 @@
-from qdrant_client import QdrantClient
-from fastembed import TextEmbedding
-from rank_bm25 import BM25Okapi
 import os
-import numpy as np
+import re
+from time import monotonic
+
+from qdrant_client import QdrantClient
+from rank_bm25 import BM25Okapi
+
+from src.retrieval.embeddings import embedding_model
+
+
+def qdrant_client():
+    return QdrantClient(
+        url=os.getenv("QDRANT_URL") or "http://localhost:6333",
+        api_key=os.getenv("QDRANT_API_KEY"),
+        timeout=7,
+    )
+
+
+def collection_name():
+    return os.getenv("QDRANT_COLLECTION") or "agentrag_docs"
+
+
+def tokens(text):
+    return re.findall(r"\w+", text.lower())
+
+
+def point_document(point):
+    payload = point.payload or {}
+    return {
+        "id": point.id,
+        "text": payload["text"],
+        "source": payload.get("source", ""),
+        "page": payload.get("page", 0),
+    }
 
 
 class HybridRetriever:
-    def __init__(self, top_k=10):
-        from dotenv import load_dotenv
-        load_dotenv()
-        self.client = QdrantClient(url=os.getenv("QDRANT_URL"), timeout=100)
-        self.collection = os.getenv("QDRANT_COLLECTION") or "agentrag_docs"
-        self.dense_model = TextEmbedding("BAAI/bge-small-en-v1.5")
+    def __init__(self, top_k=10, *, client=None, embedder=None):
+        self.client = client if client is not None else qdrant_client()
+        self.collection = collection_name()
+        self.embedder = embedder
         self.top_k = top_k
-        self._all_texts = None
-        self._bm25 = None
+        self._sparse_snapshot = None
 
     def _build_bm25(self):
-        """Build BM25 index from all Qdrant documents"""
-        if self._bm25 is not None:
-            return
-        results, _ = self.client.scroll(
-            collection_name=self.collection,
-            limit=10000,
-            with_payload=True
+        snapshot = self._sparse_snapshot
+        if snapshot and monotonic() - snapshot[0] < 60:
+            return snapshot[1:]
+
+        points, offset = self.client.scroll(
+            collection_name=self.collection, limit=1000, with_payload=True, with_vectors=False,
         )
-        self._all_texts = [r.payload["text"] for r in results]
-        self._all_ids = [r.id for r in results]
-        tokenized = [text.lower().split() for text in self._all_texts]
-        self._bm25 = BM25Okapi(tokenized)
-        print(f"BM25 index built on {len(self._all_texts)} chunks")
+        while offset is not None and len(points) < 10_000:
+            batch, offset = self.client.scroll(
+                collection_name=self.collection, limit=min(1000, 10_000 - len(points)),
+                offset=offset, with_payload=True, with_vectors=False,
+            )
+            points.extend(batch)
+        docs = [point_document(point) for point in points if tokens((point.payload or {}).get("text", ""))]
+        index = BM25Okapi([tokens(doc["text"]) for doc in docs]) if docs else None
+        self._sparse_snapshot = (monotonic(), docs, index)
+        return docs, index
 
     def dense_search(self, query: str) -> list[dict]:
-        query_vector = list(self.dense_model.embed([query]))[0]
-    
-    
+        model = self.embedder if self.embedder is not None else embedding_model()
+        vector = next(iter(model.embed([query]))).tolist()
         results = self.client.query_points(
-            collection_name=self.collection,
-            query=query_vector.tolist(), # Direct vector pass karein
-            using="dense",               # Vector ka naam yahan batayein
-            limit=self.top_k,
-            with_payload=True
-        ).points # .points lagana zaroori hai response nikalne ke liye
-
-        return [{
-            "text": r.payload["text"],
-            "score": r.score if hasattr(r, 'score') else 0,
-            "source": r.payload.get("source", ""),
-            "page": r.payload.get("page", 0)
-        } for r in results]
-
+            collection_name=self.collection, query=vector, using="dense",
+            limit=self.top_k, with_payload=True,
+        ).points
+        return [
+            {**point_document(point), "score": point.score}
+            for point in results if (point.payload or {}).get("text")
+        ]
 
     def sparse_search(self, query: str) -> list[dict]:
-        """BM25 sparse keyword search"""
-        self._build_bm25()
-        tokenized_query = query.lower().split()
-        scores = self._bm25.get_scores(tokenized_query)
-        top_indices = np.argsort(scores)[::-1][:self.top_k]
-        return [{
-            "text": self._all_texts[i],
-            "score": float(scores[i]),
-            "source": "",
-            "page": 0
-        } for i in top_indices if scores[i] > 0]
+        docs, index = self._build_bm25()
+        if index is None:
+            return []
+        scores = index.get_scores(tokens(query))
+        ranked = sorted(range(len(docs)), key=lambda idx: scores[idx], reverse=True)
+        return [
+            {**docs[idx], "score": float(scores[idx])}
+            for idx in ranked[:self.top_k] if scores[idx] > 0
+        ]
 
     def hybrid_search(self, query: str, alpha=0.7) -> list[dict]:
-        """
-        Combine dense + sparse using RRF (Reciprocal Rank Fusion)
-        alpha=0.7 means 70% dense, 30% sparse weight
-        Higher alpha = more semantic, lower = more keyword match
-        """
-        dense_results = self.dense_search(query)
-        sparse_results = self.sparse_search(query)
-
-        rrf_scores = {}
-        k = 60  # RRF constant — standard value
-
-        for rank, result in enumerate(dense_results):
-            key = result["text"][:100]
-            if key not in rrf_scores:
-                rrf_scores[key] = {"result": result, "score": 0}
-            rrf_scores[key]["score"] += alpha * (1 / (k + rank + 1))
-
-        for rank, result in enumerate(sparse_results):
-            key = result["text"][:100]
-            if key not in rrf_scores:
-                rrf_scores[key] = {"result": result, "score": 0}
-            rrf_scores[key]["score"] += (1 - alpha) * (1 / (k + rank + 1))
-
-        sorted_results = sorted(
-            rrf_scores.values(),
-            key=lambda x: x["score"],
-            reverse=True
-        )
-        return [r["result"] for r in sorted_results[:self.top_k]]
+        scores = {}
+        documents = {}
+        for weight, results in ((alpha, self.dense_search(query)), (1 - alpha, self.sparse_search(query))):
+            for rank, result in enumerate(results, 1):
+                identifier = result["id"]
+                documents.setdefault(identifier, result)
+                scores[identifier] = scores.get(identifier, 0) + weight / (60 + rank)
+        ranked = sorted(scores, key=scores.get, reverse=True)
+        return [documents[identifier] for identifier in ranked[:self.top_k]]

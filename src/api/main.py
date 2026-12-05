@@ -1,27 +1,40 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from src.agent.graph import run_agent
-from src.ingestion.loader import DocumentLoader
-from src.ingestion.chunker import SemanticChunker
-from src.ingestion.embedder import QdrantEmbedder
+import logging
+import os
+import secrets
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 from dotenv import load_dotenv
-import tempfile, shutil, os
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
 
-load_dotenv()
+from src.api.demo import demo_query
 
-app = FastAPI(title="AgentRAG API", version="2.0.0")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"]
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+logger = logging.getLogger(__name__)
+VERSION = "2.1.0"
+MAX_UPLOAD_BYTES = 4 * 1024 * 1024
+bearer = HTTPBearer(auto_error=False)
+app = FastAPI(
+    title="AgentRAG API",
+    version=VERSION,
+    description="Ask questions about documents. Check /health for the current mode. "
+                "In sample mode, try: What is the returns window?",
 )
+
+origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "").split(",") if origin.strip()]
+if origins:
+    app.add_middleware(
+        CORSMiddleware, allow_origins=origins,
+        allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"],
+    )
 
 
 class QueryRequest(BaseModel):
-    query: str
+    query: str = Field(max_length=2000, examples=["What is the returns window?"])
 
 
 class QueryResponse(BaseModel):
@@ -34,42 +47,96 @@ class QueryResponse(BaseModel):
     sub_queries_used: list[str]
 
 
+def current_mode() -> str:
+    return os.getenv("AGENTRAG_MODE", "sample" if os.getenv("VERCEL") else "rag")
+
+
+def require_token(name: str, credentials: HTTPAuthorizationCredentials | None):
+    expected = os.getenv(name)
+    if not expected:
+        raise HTTPException(status_code=503, detail="This endpoint is not configured")
+    if credentials is None or not secrets.compare_digest(
+        credentials.credentials.encode(), expected.encode()
+    ):
+        raise HTTPException(
+            status_code=401, detail="A valid bearer token is required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    return RedirectResponse("/docs")
+
+
 @app.post("/query", response_model=QueryResponse)
-async def query_documents(request: QueryRequest):
-    """Main query endpoint — runs full agentic pipeline"""
-    if not request.query.strip():
+def query_documents(
+    request: QueryRequest, credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+):
+    question = request.query.strip()
+    if not question:
         raise HTTPException(status_code=400, detail="Query cannot be empty")
+    mode = current_mode()
+    if mode == "sample":
+        return demo_query(question)
+    if mode != "rag":
+        raise HTTPException(status_code=503, detail="Query mode is not configured")
+    if os.getenv("VERCEL") or os.getenv("AGENTRAG_QUERY_TOKEN"):
+        require_token("AGENTRAG_QUERY_TOKEN", credentials)
+    if not os.getenv("GROQ_API_KEY") or not os.getenv("QDRANT_URL"):
+        raise HTTPException(status_code=503, detail="Document query providers are not configured")
+
+    from src.agent.graph import run_agent
+
     try:
-        result = run_agent(request.query)
-        return QueryResponse(**result)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        return run_agent(question)
+    except Exception as exc:
+        logger.warning("Query failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="The document query could not be completed") from None
 
 
 @app.post("/upload")
-async def upload_document(file: UploadFile = File(...)):
-    """Upload and ingest a new PDF document"""
-    if not file.filename.endswith('.pdf'):
-        raise HTTPException(status_code=400, detail="Only PDF files supported")
+def upload_document(
+    file: UploadFile = File(...),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+):
+    if current_mode() != "rag":
+        raise HTTPException(status_code=503, detail="PDF ingestion is unavailable in this mode")
+    require_token("AGENTRAG_UPLOAD_TOKEN", credentials)
+    name = file.filename or ""
+    if not name.lower().endswith(".pdf") or "/" in name or "\\" in name or len(name) > 200:
+        raise HTTPException(status_code=400, detail="A plain PDF filename is required")
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        file_path = os.path.join(tmpdir, file.filename)
-        with open(file_path, "wb") as f:
-            shutil.copyfileobj(file.file, f)
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="PDF exceeds 4 MiB")
+    if not content.startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="Invalid PDF file")
 
-        loader = DocumentLoader(tmpdir)
-        docs = loader.load_pdfs()
-        chunker = SemanticChunker()
-        chunks = chunker.chunk(docs)
-        embedder = QdrantEmbedder()
-        embedder.embed_and_upload(chunks)
+    from src.ingestion.chunker import SemanticChunker
+    from src.ingestion.embedder import QdrantEmbedder
+    from src.ingestion.loader import DocumentLoader, InvalidPDF
 
-    return {
-        "message": f"Uploaded and ingested {file.filename}",
-        "chunks_created": len(chunks)
-    }
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "upload.pdf"
+        path.write_bytes(content)
+        try:
+            documents = DocumentLoader(directory).load_pdf(path, source=name, max_pages=150)
+        except InvalidPDF as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        chunks = SemanticChunker().chunk(documents)
+        if not chunks:
+            raise HTTPException(status_code=422, detail="PDF contains no extractable text")
+        try:
+            embedder = QdrantEmbedder()
+            embedder.create_collection()
+            embedder.embed_and_upload(chunks)
+        except Exception as exc:
+            logger.warning("PDF ingestion failed (%s)", type(exc).__name__)
+            raise HTTPException(status_code=502, detail="The PDF could not be indexed") from None
+    return {"message": f"Uploaded and ingested {name}", "chunks_created": len(chunks)}
 
 
 @app.get("/health")
-async def health():
-    return {"status": "healthy", "version": "2.0.0"}
+def health():
+    return {"status": "healthy", "version": VERSION, "mode": current_mode()}

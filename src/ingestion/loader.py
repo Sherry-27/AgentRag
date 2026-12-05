@@ -1,41 +1,58 @@
 from pathlib import Path
-from langchain_community.document_loaders import PyMuPDFLoader, DirectoryLoader
+
+import pymupdf
 from langchain_core.documents import Document
-import easyocr
-import numpy as np
+
+
+class InvalidPDF(ValueError):
+    pass
 
 
 class DocumentLoader:
     def __init__(self, docs_path: str):
         self.docs_path = Path(docs_path)
-        self.ocr_reader = easyocr.Reader(['en'])
+
+    def load_pdf(self, path: Path, *, source=None, max_pages=None) -> list[Document]:
+        try:
+            with pymupdf.open(path, filetype="pdf") as pdf:
+                if pdf.needs_pass:
+                    raise InvalidPDF("Password-protected PDFs are unsupported")
+                if max_pages is not None and len(pdf) > max_pages:
+                    raise InvalidPDF(f"PDF exceeds {max_pages} pages")
+                docs = []
+                for index, page in enumerate(pdf):
+                    text = page.get_text().strip()
+                    if text:
+                        docs.append(Document(
+                            page_content=text,
+                            metadata={"source": source or path.name, "page": index},
+                        ))
+                return docs
+        except (pymupdf.FileDataError, RuntimeError):
+            raise InvalidPDF("Invalid PDF file") from None
 
     def load_pdfs(self) -> list[Document]:
-        """Load all PDFs from directory"""
-        loader = DirectoryLoader(
-            str(self.docs_path),
-            glob="**/*.pdf",
-            loader_cls=PyMuPDFLoader
-        )
-        docs = loader.load()
-        print(f"Loaded {len(docs)} document pages")
-        return docs
+        return [
+            doc
+            for path in sorted(self.docs_path.rglob("*"))
+            if path.is_file() and path.suffix.lower() == ".pdf"
+            for doc in self.load_pdf(path, source=path.relative_to(self.docs_path).as_posix())
+        ]
 
     def load_with_ocr(self, pdf_path: str) -> list[Document]:
-        """Use EasyOCR for scanned PDFs"""
-        import fitz
-        pdf = fitz.open(pdf_path)
+        """Read scanned PDFs locally using the optional EasyOCR package."""
+        import easyocr
+        import numpy as np
+
+        reader = easyocr.Reader(["en"])
         docs = []
-        for page_num, page in enumerate(pdf):
-            pix = page.get_pixmap()
-            img = np.frombuffer(pix.samples, np.uint8).reshape(
-                pix.height, pix.width, pix.n
-            )
-            result = self.ocr_reader.readtext(img, detail=0)
-            text = " ".join(result)
-            if text.strip():
-                docs.append(Document(
-                    page_content=text,
-                    metadata={"source": pdf_path, "page": page_num}
-                ))
+        with pymupdf.open(pdf_path) as pdf:
+            for index, page in enumerate(pdf):
+                pix = page.get_pixmap()
+                pixels = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, pix.n)
+                text = " ".join(reader.readtext(pixels, detail=0)).strip()
+                if text:
+                    docs.append(Document(
+                        page_content=text, metadata={"source": Path(pdf_path).name, "page": index},
+                    ))
         return docs
