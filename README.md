@@ -41,6 +41,16 @@ Set tokens in the environment and send them as `Authorization: Bearer <token>`. 
 
 On Vercel, link a project using the FastAPI preset. For the full pipeline, configure the RAG environment variables and populate your hosted Qdrant collection before running production smoke tests. The first RAG request on a fresh worker can download the BGE embedding model to temporary storage.
 
+## Private research library
+
+Build the backend's private text index from an authorized local PDF directory:
+
+```bash
+python build_research_index.py /path/to/documents
+```
+
+The index records original file names and page numbers, and is excluded from Git. Set `AGENTRAG_RESEARCH_TOKEN` to a secret in the server environment, then open **Documents → Research PDFs** and enter the key. The backend returns matching passages and citations from the prepared index. Matching uses BM25 and document titles, with recent questions for follow-ups. The build does not copy the original PDF files. Pass `--ocr` if Tesseract is available and the corpus contains scanned pages.
+
 ## Tests
 
 ```bash

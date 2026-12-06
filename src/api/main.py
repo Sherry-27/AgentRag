@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -17,7 +17,7 @@ from src.api.demo import demo_query, sample_catalog
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 logger = logging.getLogger(__name__)
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 MAX_UPLOAD_BYTES = 4 * 1024 * 1024
 bearer = HTTPBearer(auto_error=False)
 WEB_ROOT = Path(__file__).with_name("web")
@@ -121,6 +121,31 @@ def read_pdf_upload(file: UploadFile) -> bytes:
     if not content.startswith(b"%PDF-"):
         raise HTTPException(status_code=400, detail="Invalid PDF file")
     return content
+
+
+def private_research(response: Response, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+    require_token("AGENTRAG_RESEARCH_TOKEN", credentials)
+    response.headers["Cache-Control"] = "private, no-store"
+    from src.api.research import research_index
+
+    try:
+        return research_index()
+    except (OSError, ValueError) as exc:
+        logger.warning("Research index unavailable (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="The research index is unavailable") from None
+
+
+@app.get("/research/library")
+def research_library(index=Depends(private_research)):
+    return {"documents": index.documents}
+
+
+@app.post("/research/query")
+def research_query(request: QueryRequest, index=Depends(private_research)):
+    question = request.query.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Query cannot be empty")
+    return index.answer(question, request.history)
 
 
 @app.get("/library")

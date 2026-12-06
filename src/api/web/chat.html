@@ -79,7 +79,26 @@
       <legend>Search in</legend>
       <label><input type="radio" name="scope" value="sample" checked> Sample PDFs</label>
       <label><input type="radio" name="scope" value="personal" disabled> My PDFs</label>
+      <label><input type="radio" name="scope" value="research" disabled> Research PDFs</label>
     </fieldset>
+    <section class="library-section" aria-labelledby="research-title">
+      <div class="library-section-title">
+        <h3 id="research-title">Research PDFs</h3>
+        <button type="button" class="upload-button" id="lock-research" hidden>Lock</button>
+      </div>
+      <form id="research-access" class="research-access">
+        <label for="research-token">Library access key</label>
+        <div>
+          <input type="password" id="research-token" autocomplete="off" required>
+          <button class="upload-button" type="submit">Unlock</button>
+        </div>
+      </form>
+      <p class="library-status" id="research-status" aria-live="polite">Unlock the private backend library to search the research PDFs.</p>
+      <label id="research-search" class="research-search" hidden>Find a file
+        <input type="search" id="research-filter" placeholder="Search file names">
+      </label>
+      <ul id="research-list" class="library-list research-list"></ul>
+    </section>
     <section class="library-section" aria-labelledby="personal-title">
       <div class="library-section-title">
         <h3 id="personal-title">My PDFs</h3>

@@ -148,3 +148,8 @@ textarea:focus-visible { outline: 0; }
 .file-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 .file-actions a, .file-actions button { border: 1px solid #d5d9cd; background: var(--surface); text-decoration: none; color: var(--accent); padding: 5px 7px; border-radius: 6px; font-size: 11px; }
 @media (max-width: 740px) { .library-dialog { padding: 16px; } }
+
+.research-access, .research-search { display: grid; gap: 6px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+.research-access div { display: flex; gap: 7px; }
+.research-access input, .research-search input { min-width: 0; width: 100%; padding: 8px; color: #262923; background: var(--surface); border: 1px solid var(--border); border-radius: 7px; }
+.research-list { max-height: 210px; overflow-y: auto; }

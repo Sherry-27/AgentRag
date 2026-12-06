@@ -24,6 +24,9 @@ let personal = [];
 let catalog = [];
 let scope = "sample";
 let storageFailed = false;
+let researchKey = "";
+let researchDocuments = [];
+const researchSession = "agentrag-research-session";
 
 const chats = [];
 let activeChat = makeChat();
@@ -115,7 +118,9 @@ function libraryMessage(message, error = false) {
 }
 
 function setScope(value) {
-  scope = value === "personal" && personal.length ? "personal" : "sample";
+  const privateAvailable = value === "research" && researchDocuments.length;
+  const personalAvailable = value === "personal" && personal.length;
+  scope = privateAvailable || personalAvailable ? value : "sample";
   agentLibrary.save("settings", { id: "scope", value: scope }).catch(storageError);
   renderLibrary();
 }
@@ -138,7 +143,7 @@ function pdfRow(name, details, options) {
     link.rel = "noopener";
     link.textContent = "Open PDF";
     actions.append(link);
-  } else {
+  } else if (options.pdf) {
     const download = document.createElement("button");
     download.type = "button";
     download.textContent = "Save copy";
@@ -165,13 +170,15 @@ function pdfRow(name, details, options) {
     });
     actions.append(download, remove);
   }
-  row.append(label, actions);
+  row.append(label);
+  if (actions.childElementCount) row.append(actions);
   return row;
 }
 
 function renderLibrary() {
-  byId("library-total").textContent = String(catalog.length + personal.length);
-  byId("library-count").textContent = catalog.length + " sample PDFs · " + personal.length + " of your PDFs";
+  byId("library-total").textContent = String(catalog.length + personal.length + researchDocuments.length);
+  const researchCount = researchDocuments.length ? " · " + researchDocuments.length + " research PDFs" : "";
+  byId("library-count").textContent = catalog.length + " sample PDFs · " + personal.length + " of your PDFs" + researchCount;
   byId("sample-list").replaceChildren(...catalog.map((doc) =>
     pdfRow(doc.title, doc.pages + " page", { url: doc.url })
   ));
@@ -185,13 +192,84 @@ function renderLibrary() {
   }
   for (const option of library.querySelectorAll('input[name="scope"]')) {
     option.checked = option.value === scope;
-    option.disabled = option.value === "personal" && !personal.length;
+    option.disabled = (option.value === "personal" && !personal.length) ||
+      (option.value === "research" && !researchDocuments.length);
   }
+  renderResearchList();
   displayMode();
 }
 
+function renderResearchList() {
+  const filter = byId("research-filter").value.trim().toLowerCase();
+  const selected = researchDocuments.filter((doc) => doc.name.toLowerCase().includes(filter));
+  byId("research-access").hidden = Boolean(researchDocuments.length);
+  byId("lock-research").hidden = !researchDocuments.length;
+  byId("research-search").hidden = !researchDocuments.length;
+  byId("research-list").replaceChildren(...selected.map((doc) =>
+    pdfRow(doc.name, doc.indexed_pages + "/" + doc.pages + " pages indexed", {})
+  ));
+}
+
+function updateResearchStatus(message, error = false) {
+  const element = byId("research-status");
+  element.textContent = message;
+  element.dataset.error = String(error);
+}
+
+function researchHistory(chat) {
+  return chat.messages.some((entry) => entry.scope === "research");
+}
+
+async function unlockResearch(key, activate = true) {
+  if (!key) return;
+  updateResearchStatus("Unlocking research PDFs…");
+  try {
+    const response = await fetch("/research/library", {
+      headers: { Authorization: "Bearer " + key }, signal: AbortSignal.timeout(15000),
+    });
+    const data = await response.json();
+    if (!response.ok || !Array.isArray(data.documents)) {
+      throw new Error(data.detail || "Could not unlock the library.");
+    }
+    researchDocuments = data.documents;
+    researchKey = key;
+    try { sessionStorage.setItem(researchSession, key); } catch { /* tab storage can be disabled */ }
+    byId("research-token").value = "";
+    updateResearchStatus(researchDocuments.length + " PDFs available. Search results include original page numbers.");
+    if (activate) {
+      setScope("research");
+      const recentResearch = chats.find(researchHistory);
+      if (recentResearch || activeChat.messages.length) switchChat(recentResearch || makeChat());
+    } else {
+      renderLibrary();
+    }
+    renderChats();
+  } catch (error) {
+    try { sessionStorage.removeItem(researchSession); } catch { /* tab storage can be disabled */ }
+    updateResearchStatus(error.message, true);
+  }
+}
+
+function lockResearch() {
+  researchKey = "";
+  researchDocuments = [];
+  try { sessionStorage.removeItem(researchSession); } catch { /* tab storage can be disabled */ }
+  if (scope === "research") setScope("sample");
+  if (researchHistory(activeChat)) switchChat(makeChat());
+  updateResearchStatus("Research PDFs locked.");
+  renderLibrary();
+  renderChats();
+}
+
 function displayMode() {
-  if (scope === "personal" && personal.length) {
+  if (scope === "research" && researchDocuments.length) {
+    modeLabel.dataset.mode = "research";
+    modeLabel.textContent = "Research PDFs · " + researchDocuments.length;
+    input.placeholder = "Ask about the research PDFs…";
+    suggestions.hidden = true;
+    byId("access").hidden = true;
+    byId("welcome-copy").textContent = "Search the private research library and see the relevant passages and page references.";
+  } else if (scope === "personal" && personal.length) {
     modeLabel.dataset.mode = "personal";
     modeLabel.textContent = "My PDFs · " + personal.length;
     input.placeholder = "Ask about your PDFs…";
@@ -232,7 +310,8 @@ async function restore() {
     chats.push(...newChats.filter((chat) => chat.messages.length));
     chats.sort((a, b) => b.updated - a.updated);
     personal = savedPdfs;
-    if (!activeChat.messages.length && chats.length) activeChat = chats[0];
+    const availableChat = chats.find((chat) => researchKey || !researchHistory(chat));
+    if (!activeChat.messages.length && availableChat) activeChat = availableChat;
     if (personal.length && savedSettings.some((setting) => setting.id === "scope" && setting.value === "personal")) {
       scope = "personal";
     }
@@ -285,6 +364,7 @@ async function addPdfs(files) {
 function renderChats() {
   chatList.replaceChildren();
   for (const chat of chats) {
+    if (!researchKey && researchHistory(chat)) continue;
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = chat.messages[0].text;
@@ -323,6 +403,8 @@ function switchChat(chat) {
     saveChat(cancelled.chat);
   }
   activeChat = chat;
+  const lastQuestion = chat.messages.findLast((entry) => entry.role === "user");
+  if (lastQuestion?.scope && lastQuestion.scope !== scope) setScope(lastQuestion.scope);
   visibleMessages = windowSize;
   input.value = "";
   setDrawer(false);
@@ -367,7 +449,9 @@ async function ask(question, retry = false) {
       chat.messages.push({ role: "assistant", text: answer.answer, sources: answer.sources });
       return;
     }
-    const response = await fetch("/query", {
+    const endpoint = scopeAtSend === "research" ? "/research/query" : "/query";
+    if (scopeAtSend === "research") headers.Authorization = "Bearer " + researchKey;
+    const response = await fetch(endpoint, {
       method: "POST",
       headers,
       body: JSON.stringify({ query: question, history }),
@@ -375,7 +459,9 @@ async function ask(question, retry = false) {
     });
     const data = await response.json();
     if (!response.ok || typeof data.answer !== "string") {
-      if (response.status === 401) {
+      if (response.status === 401 && scopeAtSend === "research") {
+        updateResearchStatus("The access key expired or changed. Unlock the research library again.", true);
+      } else if (response.status === 401) {
         byId("access").hidden = false;
         byId("access").open = true;
       }
@@ -451,6 +537,18 @@ older.addEventListener("click", () => {
   visibleMessages += windowSize;
   renderMessages(false);
 });
-restore();
+byId("research-access").addEventListener("submit", (event) => {
+  event.preventDefault();
+  unlockResearch(byId("research-token").value.trim());
+});
+byId("lock-research").addEventListener("click", lockResearch);
+byId("research-filter").addEventListener("input", renderResearchList);
+
+restore().then(() => {
+  try {
+    const key = sessionStorage.getItem(researchSession);
+    if (key) unlockResearch(key);
+  } catch { /* tab storage can be disabled */ }
+});
 checkMode();
 loadLibrary();

@@ -3,3 +3,5 @@
 tests/
 data/
 requirements-evaluation.txt
+!src/api/research_data/
+!src/api/research_data/index.json
