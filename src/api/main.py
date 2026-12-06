@@ -17,7 +17,7 @@ from src.api.demo import demo_query, sample_catalog
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 logger = logging.getLogger(__name__)
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 MAX_UPLOAD_BYTES = 4 * 1024 * 1024
 bearer = HTTPBearer(auto_error=False)
 WEB_ROOT = Path(__file__).with_name("web")

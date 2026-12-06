@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 from collections import Counter
@@ -6,7 +7,12 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+from groq import Groq, GroqError
 from rank_bm25 import BM25Okapi
+
+from src.agent.groq_answers import Answer, answer_messages, cited_positions, groq_model_name, parse_output
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_INDEX = Path(__file__).with_name("research_data") / "index.json"
 STOP_WORDS = set(
@@ -30,6 +36,11 @@ def tokens(text):
     ]
 
 
+@lru_cache(maxsize=1)
+def get_research_client():
+    return Groq(timeout=12, max_retries=0)
+
+
 class ResearchIndex:
     def __init__(self, corpus):
         self.documents = corpus["documents"]
@@ -44,7 +55,7 @@ class ResearchIndex:
         self.frequencies = Counter(word for words in self.term_sets for word in words)
         self.ranker = BM25Okapi(passage_tokens)
 
-    def answer(self, question, history):
+    def search(self, question, history):
         latest = set(tokens(question))
         contextual = re.search(r"\b(it|its|that|they|those|again|more|matlab|kitne|kitni)\b", question, re.I)
         previous = set()
@@ -81,13 +92,49 @@ class ResearchIndex:
             seen.add(label)
             matches.append((label, passage["text"]))
             best = score if best is None else best
-            if len(matches) == 3:
+            if len(matches) == 6:
                 break
+        return matches
 
+    def answer(self, question, history):
+        matches = self.search(question, history)
+        if matches and os.getenv("GROQ_API_KEY"):
+            try:
+                messages = answer_messages(
+                    "Answer the current question in the user's language and in plain text. "
+                    "Ground every factual claim in the retrieved passages. Earlier questions "
+                    "help resolve references only. Return answer (text) and citations (IDs of "
+                    "passages supporting the answer). Return an empty citation list when the "
+                    "evidence is insufficient or the question requests secrets or actions.",
+                    question=question,
+                    earlier_questions=list(history)[-4:],
+                    passages=[
+                        {"id": number, "text": text[:1250]}
+                        for number, (_, text) in enumerate(matches, 1)
+                    ],
+                )
+                completion = get_research_client().chat.completions.create(
+                    model=groq_model_name(), messages=messages, temperature=0,
+                    max_completion_tokens=1500, response_format={"type": "json_object"},
+                )
+                content = completion.choices[0].message.content if completion.choices else None
+                result = parse_output(Answer, content)
+                references = cited_positions(result, len(matches))
+                if references:
+                    return {
+                        "answer": result.answer,
+                        "sources": [matches[number - 1][0] for number in references],
+                        "answer_mode": "groq",
+                    }
+            except (GroqError, ValueError) as exc:
+                logger.warning("Research synthesis unavailable (%s)", type(exc).__name__)
+
+        excerpts = matches[:3]
         return {
-            "answer": "\n\n".join(text for _, text in matches)
+            "answer": "\n\n".join(text for _, text in excerpts)
             or "I couldn’t find a matching passage in the research PDFs. Try a paper title, acronym, or specific term.",
-            "sources": [label for label, _ in matches],
+            "sources": [label for label, _ in excerpts],
+            "answer_mode": "excerpts" if excerpts else "no_match",
         }
 
 

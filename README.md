@@ -49,7 +49,7 @@ Build the backend's private text index from an authorized local PDF directory:
 python build_research_index.py /path/to/documents
 ```
 
-The index records original file names and page numbers, and is excluded from Git. Set `AGENTRAG_RESEARCH_TOKEN` to a secret in the server environment, then open **Documents → Research PDFs** and enter the key. The backend returns matching passages and citations from the prepared index. Matching uses BM25 and document titles, with recent questions for follow-ups. The build does not copy the original PDF files. Pass `--ocr` if Tesseract is available and the corpus contains scanned pages.
+The index records original file names and page numbers, and is excluded from Git. Set `AGENTRAG_RESEARCH_TOKEN` to a secret in the server environment, then open **Documents → Research PDFs** and enter the key. The backend returns matching passages and citations from the prepared index. Matching uses BM25 and document titles, with recent questions for follow-ups. Set the server-side `GROQ_API_KEY` to generate answers from the matched passages. `GROQ_MODEL` defaults to `openai/gpt-oss-20b`. The backend validates citation IDs and shows matched excerpts when generation is unavailable. The build does not copy the original PDF files. Pass `--ocr` if Tesseract is available and the corpus contains scanned pages.
 
 ## Tests
 

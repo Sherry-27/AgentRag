@@ -65,6 +65,12 @@ function createMessage(message) {
   const paragraph = document.createElement("p");
   paragraph.textContent = message.text;
   body.append(paragraph);
+  if (message.answerMode === "groq" || message.answerMode === "excerpts") {
+    const provenance = document.createElement("span");
+    provenance.className = "answer-mode";
+    provenance.textContent = message.answerMode === "groq" ? "Answer by Groq" : "Matched PDF excerpts";
+    body.append(provenance);
+  }
   if (message.sources?.length) {
     const sources = document.createElement("ul");
     sources.className = "sources";
@@ -470,6 +476,7 @@ async function ask(question, retry = false) {
     chat.messages.push({
       role: "assistant", text: data.answer,
       sources: Array.isArray(data.sources) ? data.sources : [],
+      answerMode: data.answer_mode,
     });
   } catch (error) {
     if (controller.signal.aborted) return;

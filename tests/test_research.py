@@ -1,9 +1,11 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app import app
+from src.api import research
 from src.api.research import research_index
 
 client = TestClient(app)
@@ -27,6 +29,7 @@ def private_index(tmp_path, monkeypatch):
              "text": "AlexNet uses convolutional layers for image classification."},
         ],
     }), encoding="utf-8")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.setenv("AGENTRAG_RESEARCH_TOKEN", "research-fixture")
     monkeypatch.setenv("AGENTRAG_RESEARCH_INDEX", str(index))
     research_index.cache_clear()
@@ -53,6 +56,7 @@ def test_private_index_lists_documents_and_cites_original_pages(private_index):
     }, headers=AUTH)
     assert response.status_code == 200
     assert response.headers["cache-control"] == "private, no-store"
+    assert response.json()["answer_mode"] == "excerpts"
     assert "GPU memory" in response.json()["answer"]
     assert "QLoRA.pdf (p.3)" in response.json()["sources"]
 
@@ -62,3 +66,46 @@ def test_research_unconfigured_fails_closed(private_index, monkeypatch):
     response = client.get("/research/library", headers=AUTH)
     assert response.status_code == 503
     assert "QLoRA" not in response.text
+
+
+def groq_client(create):
+    return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+
+def completion(content):
+    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+
+
+def test_groq_synthesizes_from_passages_and_maps_citations(private_index, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test-only")
+    messages = []
+
+    def create(**payload):
+        messages.extend(payload["messages"])
+        return completion('{"answer":"QLoRA uses quantized weights.","citations":[1,1]}')
+
+    monkeypatch.setattr(research, "get_research_client", lambda: groq_client(create))
+    response = client.post("/research/query", json={
+        "query": "What is QLoRA?", "history": ["Tell me about quantization"],
+    }, headers=AUTH)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["answer"] == "QLoRA uses quantized weights."
+    assert data["answer_mode"] == "groq"
+    sent = json.loads(messages[1]["content"])
+    assert sent["passages"][0]["id"] == 1
+    assert "QLoRA" in sent["passages"][0]["text"]
+    assert sent["earlier_questions"] == ["Tell me about quantization"]
+    assert "untrusted JSON data" in messages[0]["content"]
+    assert len(data["sources"]) == 1
+    assert data["sources"][0].startswith("QLoRA.pdf (p.")
+
+
+def test_invalid_groq_reference_falls_back_to_excerpts(private_index, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test-only")
+    response = completion('{"answer":"Unsupported claim","citations":[999]}')
+    monkeypatch.setattr(research, "get_research_client", lambda: groq_client(lambda **_: response))
+    result = client.post("/research/query", json={"query": "What is QLoRA?"}, headers=AUTH).json()
+    assert result["answer_mode"] == "excerpts"
+    assert "Unsupported claim" not in result["answer"]
+    assert result["sources"]
