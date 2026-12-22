@@ -1,4 +1,5 @@
 import hashlib
+import logging
 from itertools import zip_longest
 from typing import Annotated
 from urllib.parse import quote
@@ -9,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from src.api import workspace_auth as auth
 from src.api.workspace_store import WorkspaceStore, WorkspaceStorageError
+from src.retrieval.embeddings import WORKSPACE_EMBEDDING_METHOD, workspace_embedding_model
 
 router = APIRouter(prefix="/workspace/api")
 router.add_api_route("/session", auth.session_status, methods=["GET"])
@@ -17,6 +19,7 @@ router.add_api_route("/sign-out", auth.sign_out, methods=["POST"])
 
 DocumentId = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 MAX_BYTES = 4 * 1024 * 1024
+logger = logging.getLogger(__name__)
 
 
 class Question(BaseModel):
@@ -38,8 +41,6 @@ def prepare(pdf):
     import pymupdf
 
     from build_research_index import page_passages
-    from src.retrieval.embeddings import embedding_model
-
     chunks = []
     with pymupdf.open(stream=pdf, filetype="pdf") as document:
         pages = len(document)
@@ -51,7 +52,7 @@ def prepare(pdf):
                 raise ValueError("This PDF has too much text. Split it into smaller files.")
     if not chunks:
         raise ValueError("This PDF has no selectable text")
-    vectors = np.asarray(list(embedding_model().embed([chunk["text"] for chunk in chunks], batch_size=16)))
+    vectors = np.stack(list(workspace_embedding_model().embed(chunk["text"] for chunk in chunks)))
     return pages, chunks, vectors
 
 
@@ -59,13 +60,15 @@ def find_and_answer(question, history, documents):
     import numpy as np
 
     from src.api.research import synthesize_answer
-    from src.retrieval.embeddings import embedding_model
-
-    query = " ".join([*history[-1:], question])[:2500] if history else question
-    vector = next(iter(embedding_model().query_embed(query)))
+    model = workspace_embedding_model()
+    vector = next(model.query_embed(question))
+    if history:
+        vector = vector + 0.25 * next(model.query_embed(history[-1]))
     ranked, citations = [], {}
     comparing = len(documents) > 1
     for number, (metadata, chunks, vectors) in enumerate(documents, 1):
+        if metadata.get("embedding_method") != WORKSPACE_EMBEDDING_METHOD:
+            vectors = np.stack(list(model.embed(chunk["text"] for chunk in chunks)))
         prefix = f"PDF {number} · " if comparing else ""
         matches = []
         for index in np.argsort(-(vectors @ vector), kind="stable")[:6 // len(documents)]:
@@ -109,12 +112,17 @@ async def upload(file: UploadFile = File(...), storage=Depends(store)):
             pages, chunks, vectors = await run_in_threadpool(prepare, pdf)
         except (pymupdf.FileDataError, ValueError) as exc:
             raise HTTPException(422, str(exc) if type(exc) is ValueError else "Could not read this PDF") from None
-        except (OSError, RuntimeError):
-            raise HTTPException(503, "Embedding service is temporarily unavailable") from None
-        metadata = {"id": identifier, "name": name, "pages": pages, "chunks": len(chunks)}
+        except (OSError, RuntimeError) as exc:
+            logger.warning("Workspace PDF indexing failed (%s)", type(exc).__name__)
+            raise HTTPException(503, "Could not index this PDF. Please retry.") from None
+        metadata = {
+            "id": identifier, "name": name, "pages": pages, "chunks": len(chunks),
+            "embedding_method": WORKSPACE_EMBEDDING_METHOD,
+        }
         await storage.save(metadata, pdf, chunks, vectors)
         return metadata
-    except WorkspaceStorageError:
+    except WorkspaceStorageError as exc:
+        logger.warning("Workspace PDF storage write failed (%s)", exc)
         raise HTTPException(503, "Could not save this PDF. Please retry.") from None
 
 

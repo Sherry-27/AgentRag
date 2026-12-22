@@ -15,6 +15,7 @@ from src.agent.groq_answers import Answer, answer_messages, cited_positions, gro
 logger = logging.getLogger(__name__)
 
 DEFAULT_INDEX = Path(__file__).with_name("research_data") / "index.json"
+BLOB_INDEX = "research/index.json"
 STOP_WORDS = set(
     "a an and are as at about be been by can could did do does for from how i in is it me more of on "
     "or please should tell than that the their them there these they this those to was were what "
@@ -23,8 +24,22 @@ STOP_WORDS = set(
 )
 
 
-def index_path():
-    return Path(os.getenv("AGENTRAG_RESEARCH_INDEX") or DEFAULT_INDEX)
+def load_corpus():
+    configured_path = os.getenv("AGENTRAG_RESEARCH_INDEX")
+    path = Path(configured_path) if configured_path else DEFAULT_INDEX
+    try:
+        with path.open(encoding="utf-8") as document:
+            return json.load(document)
+    except FileNotFoundError:
+        if configured_path or not (os.getenv("BLOB_STORE_ID") or os.getenv("BLOB_READ_WRITE_TOKEN")):
+            raise
+
+    from vercel.blob import sync as blob
+
+    try:
+        return json.loads(blob.get_blob(BLOB_INDEX, access="private").body)
+    except blob.BlobError as exc:
+        raise OSError("Could not read the private research index") from exc
 
 
 def tokens(text):
@@ -146,5 +161,10 @@ def synthesize_answer(question, history, matches, *, compare=False):
 
 @lru_cache(maxsize=1)
 def research_index():
-    with index_path().open(encoding="utf-8") as document:
-        return ResearchIndex(json.load(document))
+    corpus = load_corpus()
+    if not isinstance(corpus, dict) or not corpus.get("documents") or not corpus.get("passages"):
+        raise ValueError("The research index has no documents or passages")
+    try:
+        return ResearchIndex(corpus)
+    except (KeyError, TypeError, AttributeError, ZeroDivisionError) as exc:
+        raise ValueError("The research index is invalid") from exc

@@ -68,6 +68,86 @@ def test_research_unconfigured_fails_closed(private_index, monkeypatch):
     assert "QLoRA" not in response.text
 
 
+def test_research_uses_private_blob_without_a_bundled_index(private_index, monkeypatch, tmp_path):
+    from vercel.blob import sync as blob
+
+    payload = (tmp_path / "index.json").read_bytes()
+    monkeypatch.delenv("AGENTRAG_RESEARCH_INDEX")
+    monkeypatch.setattr(research, "DEFAULT_INDEX", tmp_path / "absent.json")
+    monkeypatch.setenv("BLOB_STORE_ID", "fixture-store")
+    calls = []
+
+    def get_blob(path, *, access):
+        calls.append((path, access))
+        return SimpleNamespace(body=payload)
+
+    monkeypatch.setattr(blob, "get_blob", get_blob)
+    assert client.get("/research/library").status_code == 401
+    assert calls == []
+    response = client.get("/research/library", headers=AUTH)
+    assert response.status_code == 200
+    assert [doc["name"] for doc in response.json()["documents"]] == ["QLoRA.pdf", "AlexNet.pdf"]
+    answer = client.post("/research/query", json={"query": "What is QLoRA?"}, headers=AUTH)
+    assert answer.status_code == 200
+    assert "QLoRA" in answer.json()["answer"]
+    assert calls == [("research/index.json", "private")]
+
+
+@pytest.mark.parametrize("payload", [b"{}", None])
+def test_unavailable_private_blob_returns_a_retryable_error(private_index, monkeypatch, tmp_path, payload):
+    from vercel.blob import sync as blob
+
+    monkeypatch.delenv("AGENTRAG_RESEARCH_INDEX")
+    monkeypatch.setattr(research, "DEFAULT_INDEX", tmp_path / "absent.json")
+    monkeypatch.setenv("BLOB_STORE_ID", "fixture-store")
+    def get_blob(*_args, **_kwargs):
+        if payload is None:
+            raise blob.BlobNotFoundError("fixture missing")
+        return SimpleNamespace(body=payload)
+
+    monkeypatch.setattr(blob, "get_blob", get_blob)
+    response = client.get("/research/library", headers=AUTH)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "The research index is unavailable"}
+
+
+def test_research_uses_private_blob_without_a_bundled_index(private_index, monkeypatch, tmp_path):
+    from vercel.blob import sync as blob
+
+    payload = research.index_path().read_bytes() if hasattr(research, "index_path") else (tmp_path / "index.json").read_bytes()
+    monkeypatch.delenv("AGENTRAG_RESEARCH_INDEX")
+    monkeypatch.setattr(research, "DEFAULT_INDEX", tmp_path / "absent.json")
+    monkeypatch.setenv("BLOB_STORE_ID", "fixture-store")
+    calls = []
+
+    def get_blob(path, *, access):
+        calls.append((path, access))
+        return SimpleNamespace(body=payload)
+
+    monkeypatch.setattr(blob, "get_blob", get_blob)
+    assert client.get("/research/library").status_code == 401
+    assert calls == []
+    response = client.get("/research/library", headers=AUTH)
+    assert response.status_code == 200
+    assert [doc["name"] for doc in response.json()["documents"]] == ["QLoRA.pdf", "AlexNet.pdf"]
+    answer = client.post("/research/query", json={"query": "What is QLoRA?"}, headers=AUTH)
+    assert answer.status_code == 200
+    assert "QLoRA" in answer.json()["answer"]
+    assert calls == [("research/index.json", "private")]
+
+
+def test_missing_private_blob_returns_a_retryable_error(private_index, monkeypatch, tmp_path):
+    from vercel.blob import sync as blob
+
+    monkeypatch.delenv("AGENTRAG_RESEARCH_INDEX")
+    monkeypatch.setattr(research, "DEFAULT_INDEX", tmp_path / "absent.json")
+    monkeypatch.setenv("BLOB_STORE_ID", "fixture-store")
+    monkeypatch.setattr(blob, "get_blob", lambda *_args, **_kwargs: SimpleNamespace(body=b"{}"))
+    response = client.get("/research/library", headers=AUTH)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "The research index is unavailable"}
+
+
 def groq_client(create):
     return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
 

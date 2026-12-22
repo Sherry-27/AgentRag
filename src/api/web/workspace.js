@@ -3,11 +3,19 @@
 const el = (id) => document.getElementById(id);
 const api = "/workspace/api";
 const transcripts = new Map();
+const maxPDFBytes = 4 * 1024 * 1024;
+
+function requestError(status, detail) {
+  if (typeof detail === "string") return detail;
+  if (status === 413) return "This PDF exceeds the 4 MiB upload limit.";
+  if (status === 504) return "The request timed out. Please try again.";
+  return "Request failed. Please try again.";
+}
 
 async function request(path, options = {}) {
   const response = await fetch(api + path, { ...options, signal: AbortSignal.timeout(65000) });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "Request failed. Try again.");
+  if (!response.ok) throw new Error(requestError(response.status, payload.detail));
   return payload;
 }
 
@@ -38,7 +46,7 @@ function uploadPDF(data) {
     xhr.upload.addEventListener("load", () => uploadStatus("Processing PDF and creating embeddings…"));
     xhr.addEventListener("load", () => {
       if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.id) resolve(xhr.response);
-      else reject(new Error(xhr.response?.detail || "Could not index the PDF. Try again."));
+      else reject(new Error(requestError(xhr.status, xhr.response?.detail)));
     });
     xhr.addEventListener("error", () => reject(new Error("Upload connection lost. Try again.")));
     xhr.addEventListener("timeout", () => reject(new Error("PDF processing timed out. Try a smaller PDF.")));
@@ -151,6 +159,10 @@ el("upload").addEventListener("submit", async (event) => {
   const button = event.submitter;
   const form = el("upload");
   const data = new FormData(form);
+  if (data.get("file")?.size > maxPDFBytes) {
+    uploadStatus(requestError(413));
+    return;
+  }
   button.disabled = true;
   uploadStatus("Uploading PDF…");
   try {

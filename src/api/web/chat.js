@@ -226,43 +226,51 @@ function researchHistory(chat) {
   return chat.messages.some((entry) => entry.scope === "research");
 }
 
-async function unlockResearch(key, activate = true) {
-  if (!key) return;
+async function unlockResearch(key) {
+  const button = byId("research-access").querySelector('button[type="submit"]');
+  if (!key || button.disabled || researchKey) return;
+  button.disabled = true;
   updateResearchStatus("Unlocking research PDFs…");
   try {
     const response = await fetch("/research/library", {
-      headers: { Authorization: "Bearer " + key }, signal: AbortSignal.timeout(15000),
+      headers: { Authorization: "Bearer " + key }, signal: AbortSignal.timeout(45000),
     });
-    const data = await response.json();
-    if (!response.ok || !Array.isArray(data.documents)) {
-      throw new Error(data.detail || "Could not unlock the library.");
+    if (response.status === 401) {
+      try { sessionStorage.removeItem(researchSession); } catch { /* tab storage can be disabled */ }
+      updateResearchStatus("This access key wasn’t accepted. Check it and try again.", true);
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !Array.isArray(data.documents) || !data.documents.length) {
+      updateResearchStatus("The research library is temporarily unavailable. Try again shortly.", true);
+      return;
     }
     researchDocuments = data.documents;
     researchKey = key;
     try { sessionStorage.setItem(researchSession, key); } catch { /* tab storage can be disabled */ }
     byId("research-token").value = "";
     updateResearchStatus(researchDocuments.length + " PDFs available. Search results include original page numbers.");
-    if (activate) {
-      setScope("research");
-      const recentResearch = chats.find(researchHistory);
-      if (recentResearch || activeChat.messages.length) switchChat(recentResearch || makeChat());
-    } else {
-      renderLibrary();
-    }
+    setScope("research");
+    const recentResearch = chats.find(researchHistory);
+    if (recentResearch || activeChat.messages.length) switchChat(recentResearch || makeChat());
     renderChats();
   } catch (error) {
-    try { sessionStorage.removeItem(researchSession); } catch { /* tab storage can be disabled */ }
-    updateResearchStatus(error.message, true);
+    updateResearchStatus(error.name === "TimeoutError" ? "Unlocking timed out. Try again." :
+      "Couldn’t connect to the research library. Try again.", true);
+  } finally {
+    button.disabled = false;
   }
 }
 
-function lockResearch() {
+function lockResearch(message = "Research PDFs locked.", error = false) {
   researchKey = "";
   researchDocuments = [];
   try { sessionStorage.removeItem(researchSession); } catch { /* tab storage can be disabled */ }
+  byId("research-filter").value = "";
+  byId("research-token").value = "";
   if (scope === "research") setScope("sample");
   if (researchHistory(activeChat)) switchChat(makeChat());
-  updateResearchStatus("Research PDFs locked.");
+  updateResearchStatus(message, error);
   renderLibrary();
   renderChats();
 }
@@ -464,9 +472,13 @@ async function ask(question, retry = false) {
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65000)]),
     });
     const data = await response.json();
+    if (controller.signal.aborted) return;
     if (!response.ok || typeof data.answer !== "string") {
       if (response.status === 401 && scopeAtSend === "research") {
-        updateResearchStatus("The access key expired or changed. Unlock the research library again.", true);
+        lockResearch("The access key expired or changed. Unlock the research library again.", true);
+        if (!library.open) library.showModal();
+        byId("research-token").focus();
+        return;
       } else if (response.status === 401) {
         byId("access").hidden = false;
         byId("access").open = true;
@@ -548,7 +560,7 @@ byId("research-access").addEventListener("submit", (event) => {
   event.preventDefault();
   unlockResearch(byId("research-token").value.trim());
 });
-byId("lock-research").addEventListener("click", lockResearch);
+byId("lock-research").addEventListener("click", () => lockResearch());
 byId("research-filter").addEventListener("input", renderResearchList);
 
 restore().then(() => {

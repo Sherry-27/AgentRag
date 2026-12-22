@@ -51,6 +51,8 @@ python build_research_index.py /path/to/documents
 
 The index records original file names and page numbers, and is excluded from Git. Set `AGENTRAG_RESEARCH_TOKEN` to a secret in the server environment, then open **Documents → Research PDFs** and enter the key. The backend returns matching passages and citations from the prepared index. Matching uses BM25 and document titles, with recent questions for follow-ups. Set the server-side `GROQ_API_KEY` to generate answers from the matched passages. `GROQ_MODEL` defaults to `openai/gpt-oss-20b`. The backend validates citation IDs and shows matched excerpts when generation is unavailable. The build does not copy the original PDF files. Pass `--ocr` if Tesseract is available and the corpus contains scanned pages.
 
+For Git-based Vercel deployments, upload the generated index to the linked private Blob store at `research/index.json`. The server uses the local index when available and loads the private blob on Vercel. Keep the source PDFs and index outside the public repository.
+
 ## Tests
 
 ```bash
@@ -63,7 +65,8 @@ The suite covers LangGraph routing, API and Qdrant integration, authenticated in
 ## Private Google workspace
 
 The `/workspace` page supports Google sign-in, private PDF upload and download,
-page-aware chunking, BGE embeddings, and Groq answers over a selected document.
+page-aware chunking, local word and character text vectors, and Groq answers over
+a selected document. Workspace indexing runs without an external model download.
 Original PDFs and their indexes are stored in private Vercel Blob under the
 verified Google account's workspace. The current chat lasts for the page session.
 

@@ -1,5 +1,3 @@
-from types import SimpleNamespace
-
 import numpy as np
 import pymupdf
 from fastapi import Depends
@@ -19,10 +17,10 @@ def test_workspace_sign_in_and_document_isolation(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     origin = {"Origin": "http://testserver"}
     identity = {"email": "reader@example.com", "sub": "reader", "email_verified": True}
-    vectors = lambda texts, **_: ([1.0, 0.0] for _ in texts)
-    monkeypatch.setattr(embeddings, "embedding_model", lambda: SimpleNamespace(
-        embed=vectors, query_embed=lambda _: iter([[1.0, 0.0]]),
-    ))
+    def remote_model_unavailable():
+        raise AssertionError("Workspace uploads cannot depend on downloading this model")
+
+    monkeypatch.setattr(embeddings, "embedding_model", remote_model_unavailable)
     uploads = {}
 
     async def fake_store(user=Depends(workspace_auth.require_user)):
@@ -69,6 +67,7 @@ def test_workspace_sign_in_and_document_isolation(monkeypatch):
     assert first.status_code == 200
     saved = first.json()
     assert saved["chunks"] == 1
+    assert saved["embedding_method"] == embeddings.WORKSPACE_EMBEDDING_METHOD
     assert reader.post(endpoint, files=files, headers=origin).json() == saved
     assert reader.get(endpoint).json()["documents"] == [saved]
 
@@ -80,6 +79,23 @@ def test_workspace_sign_in_and_document_isolation(monkeypatch):
     assert result.json()["citations"] == [{"document": saved["id"], "page": 1, "label": "manual.pdf (p.1)"}]
     assert reader.get(target + "/file").content == pdf
     assert reader.get(target + "/file?view=true").headers["content-disposition"].startswith("inline;")
+
+    owner = reader.get("/workspace/api/session").json()["user"]["id"]
+    metadata, pdf_bytes, chunks, _ = uploads[owner][saved["id"]]
+    legacy_metadata = {key: value for key, value in metadata.items() if key != "embedding_method"}
+    uploads[owner][saved["id"]] = legacy_metadata, pdf_bytes, chunks, np.zeros((1, 384))
+    legacy_answer = reader.post(target + "/query", json={"query": "What does it recommend?", "history": ["Which notebook?"]}, headers=origin)
+    assert legacy_answer.status_code == 200
+    assert "green notebooks" in legacy_answer.json()["answer"]
+
+    invalid = reader.post(endpoint, files={"file": ("broken.pdf", b"%PDF-broken", "application/pdf")}, headers=origin)
+    assert invalid.status_code == 422
+    with pymupdf.open() as document:
+        document.new_page()
+        empty_pdf = document.tobytes()
+    empty = reader.post(endpoint, files={"file": ("empty.pdf", empty_pdf, "application/pdf")}, headers=origin)
+    assert empty.status_code == 422
+    assert "no selectable text" in empty.json()["detail"]
 
     with pymupdf.open() as document:
         document.new_page().insert_text((30, 60), "The second manual recommends blue notebooks.")
