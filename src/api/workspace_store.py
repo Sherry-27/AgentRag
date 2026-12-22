@@ -9,40 +9,42 @@ class WorkspaceStorageError(RuntimeError):
 
 
 class WorkspaceStore:
-    def __init__(self, client, owner):
-        self.client = client
+    def __init__(self, owner):
         self.prefix = f"workspaces/{owner}/"
 
     async def read(self, path):
-        from vercel.blob.errors import BlobError
+        from vercel import blob
 
         try:
-            result = await self.client.get(self.prefix + path, access="private")
-            if result is None or result.status_code != 200 or result.stream is None:
-                return None
-            return b"".join([item async for item in result.stream])
-        except BlobError as exc:
+            result = await blob.get_blob(self.prefix + path, access="private")
+            return result.body
+        except blob.BlobNotFoundError:
+            return None
+        except blob.BlobError as exc:
             raise WorkspaceStorageError(type(exc).__name__) from None
 
     async def write(self, path, data, content_type):
-        from vercel.blob.errors import BlobError
+        from vercel import blob
 
         try:
-            await self.client.put(
-                self.prefix + path, data, access="private", overwrite=True, content_type=content_type,
+            await blob.put_blob(
+                self.prefix + path, data, access="private", allow_overwrite=True, content_type=content_type,
             )
-        except BlobError as exc:
+        except blob.BlobError as exc:
             raise WorkspaceStorageError(type(exc).__name__) from None
 
     async def catalog(self):
-        from vercel.blob.errors import BlobError
+        from vercel import blob
 
+        documents = []
         try:
-            page = await self.client.list_objects(prefix=self.prefix + "catalog/", limit=100)
-        except BlobError as exc:
+            async for entry in blob.query_blobs(prefix=self.prefix + "catalog/", page_size=100):
+                data = await self.read(entry.pathname.removeprefix(self.prefix))
+                if data:
+                    documents.append(json.loads(data))
+        except blob.BlobError as exc:
             raise WorkspaceStorageError(type(exc).__name__) from None
-        paths = [blob.pathname.removeprefix(self.prefix) for blob in page.blobs]
-        return [json.loads(data) for path in paths if (data := await self.read(path))]
+        return documents
 
     async def metadata(self, identifier):
         data = await self.read(f"catalog/{identifier}.json")

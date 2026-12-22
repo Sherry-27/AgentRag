@@ -1,5 +1,4 @@
 import hashlib
-import os
 from itertools import zip_longest
 from typing import Annotated
 from urllib.parse import quote
@@ -30,10 +29,8 @@ class Comparison(Question):
 
 
 async def store(response: Response, user=Depends(auth.require_user)):
-    from vercel.blob import AsyncBlobClient
-
     response.headers["Cache-Control"] = "private, no-store"
-    return WorkspaceStore(AsyncBlobClient(), user["id"])
+    return WorkspaceStore(user["id"])
 
 
 def prepare(pdf):

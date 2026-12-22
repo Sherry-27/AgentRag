@@ -12,4 +12,4 @@ rank-bm25==0.2.2
 python-dotenv>=1,<2
 google-auth[requests]>=2,<3
 itsdangerous>=2.2,<3
-vercel>=0.5,<1
+vercel-blob>=0.5,<1
