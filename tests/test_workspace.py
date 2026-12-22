@@ -77,7 +77,20 @@ def test_workspace_sign_in_and_document_isolation(monkeypatch):
     assert result.status_code == 200
     assert "green notebooks" in result.json()["answer"]
     assert result.json()["sources"] == ["manual.pdf (p.1)"]
+    assert result.json()["citations"] == [{"document": saved["id"], "page": 1, "label": "manual.pdf (p.1)"}]
     assert reader.get(target + "/file").content == pdf
+    assert reader.get(target + "/file?view=true").headers["content-disposition"].startswith("inline;")
+
+    with pymupdf.open() as document:
+        document.new_page().insert_text((30, 60), "The second manual recommends blue notebooks.")
+        other_pdf = document.tobytes()
+    second = reader.post(endpoint, files={"file": ("other.pdf", other_pdf, "application/pdf")}, headers=origin)
+    assert second.status_code == 200
+    comparison = {"documents": [saved["id"], second.json()["id"]], "query": "Which notebooks do the manuals recommend?"}
+    compared = reader.post("/workspace/api/compare", json=comparison, headers=origin)
+    assert compared.status_code == 200
+    assert "green notebooks" in compared.json()["answer"] and "blue notebooks" in compared.json()["answer"]
+    assert [citation["document"] for citation in compared.json()["citations"]] == comparison["documents"]
 
     nonce = stranger.get("/workspace/api/session").json()["nonce"]
     monkeypatch.setattr(workspace_auth, "google_claims", lambda *_: {
@@ -87,5 +100,6 @@ def test_workspace_sign_in_and_document_isolation(monkeypatch):
     assert stranger.get(endpoint).json() == {"documents": []}
     assert stranger.get(target + "/file").status_code == 404
     assert stranger.post(target + "/query", json={"query": "Which notebook?"}, headers=origin).status_code == 404
+    assert stranger.post("/workspace/api/compare", json=comparison, headers=origin).status_code == 404
     assert reader.post("/workspace/api/sign-out", headers=origin).status_code == 200
     assert reader.get(endpoint).status_code == 401

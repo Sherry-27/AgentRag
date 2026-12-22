@@ -21,19 +21,70 @@ function status(text) {
   el("status").textContent = text;
 }
 
-function displayDocument() {
+function uploadStatus(text) {
+  el("upload-status").hidden = false;
+  el("upload-status").textContent = text;
+}
+
+function uploadPDF(data) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", api + "/documents");
+    xhr.responseType = "json";
+    xhr.timeout = 65000;
+    xhr.upload.addEventListener("progress", ({ loaded, total, lengthComputable }) => {
+      if (lengthComputable) uploadStatus("Uploading PDF… " + Math.floor(loaded / total * 100) + "%");
+    });
+    xhr.upload.addEventListener("load", () => uploadStatus("Processing PDF and creating embeddings…"));
+    xhr.addEventListener("load", () => {
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.id) resolve(xhr.response);
+      else reject(new Error(xhr.response?.detail || "Could not index the PDF. Try again."));
+    });
+    xhr.addEventListener("error", () => reject(new Error("Upload connection lost. Try again.")));
+    xhr.addEventListener("timeout", () => reject(new Error("PDF processing timed out. Try a smaller PDF.")));
+    xhr.send(data);
+  });
+}
+
+function selection() {
   const id = el("document").value;
+  const second = el("compare").value;
+  return { id, second, key: second ? id + ":" + second : id };
+}
+
+function refreshComparison() {
+  const current = el("compare").value;
+  const first = el("document").value;
+  const available = Array.from(el("document").options).filter(({ value }) => value && value !== first);
+  el("compare").replaceChildren(new Option("No comparison", ""));
+  for (const option of available) el("compare").add(new Option(option.text, option.value));
+  el("compare").disabled = !first || available.length === 0;
+  el("compare").value = first && available.some(({ value }) => value === current) ? current : "";
+  displayDocument();
+}
+
+function displayDocument() {
+  const { id, second, key } = selection();
   el("ask").hidden = !id;
+  el("question").placeholder = second ? "Ask how the two PDFs compare…" : "Ask a question or follow up…";
   el("download").hidden = !id;
   el("download").href = api + "/documents/" + id + "/file";
   const log = el("transcript");
   log.replaceChildren();
-  for (const message of transcripts.get(id) || []) {
+  for (const message of transcripts.get(key) || []) {
     const item = document.createElement("article");
     item.textContent = message.question ? "You: " + message.text : message.text;
-    if (message.sources?.length) {
+    if (message.citations?.length) {
       const sources = document.createElement("small");
-      sources.textContent = message.sources.join(" · ");
+      for (const { document: id, page, label } of message.citations) {
+        if (sources.childNodes.length) sources.append(" · ");
+        const citation = document.createElement("a");
+        citation.textContent = label;
+        citation.href = `${api}/documents/${encodeURIComponent(id)}/file?view=true#page=${page}`;
+        citation.target = "_blank";
+        citation.rel = "noopener";
+        sources.append(citation);
+      }
       item.append(sources);
     }
     log.append(item);
@@ -48,7 +99,7 @@ async function refreshDocuments(selected) {
     el("document").add(new Option(document.name + " · " + document.chunks + " chunks", document.id));
   }
   el("document").value = selected || documents[0]?.id || "";
-  displayDocument();
+  refreshComparison();
 }
 
 async function start() {
@@ -86,7 +137,8 @@ async function start() {
   google.accounts.id.renderButton(el("google"), { theme: "outline", size: "large" });
 }
 
-el("document").addEventListener("change", displayDocument);
+el("document").addEventListener("change", refreshComparison);
+el("compare").addEventListener("change", displayDocument);
 el("sign-out").addEventListener("click", async () => {
   try {
     await post("/sign-out", {});
@@ -100,30 +152,32 @@ el("upload").addEventListener("submit", async (event) => {
   const form = el("upload");
   const data = new FormData(form);
   button.disabled = true;
-  status("Extracting text, chunking, and creating embeddings…");
+  uploadStatus("Uploading PDF…");
   try {
-    const saved = await request("/documents", { method: "POST", body: data });
+    const saved = await uploadPDF(data);
     await refreshDocuments(saved.id);
-    status(saved.name + " is ready. Indexed " + saved.chunks + " chunks.");
+    uploadStatus(saved.name + " is ready. Indexed " + saved.chunks + " chunks.");
     form.reset();
-  } catch (error) { status(error.message); }
+  } catch (error) { uploadStatus(error.message); }
   finally { button.disabled = false; }
 });
 el("ask").addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = event.submitter;
-  const id = el("document").value;
+  const { id, second, key } = selection();
   const input = el("question");
   const query = input.value.trim();
   if (!id || !query || button.disabled) return;
-  const log = transcripts.get(id) || [];
+  const log = transcripts.get(key) || [];
   const history = log.filter((line) => line.question).slice(-4).map((line) => line.text);
   button.disabled = true;
-  status("Searching this PDF…");
+  status(second ? "Comparing the selected PDFs…" : "Searching this PDF…");
   try {
-    const result = await post("/documents/" + id + "/query", { query, history });
-    log.push({ question: true, text: query }, { text: result.answer, sources: result.sources });
-    transcripts.set(id, log);
+    const result = second
+      ? await post("/compare", { documents: [id, second], query, history })
+      : await post("/documents/" + id + "/query", { query, history });
+    log.push({ question: true, text: query }, { text: result.answer, citations: result.citations });
+    transcripts.set(key, log);
     if (input.value.trim() === query) input.value = "";
     displayDocument();
     status(result.answer_mode === "groq" ? "Answer by Groq" : "Matched PDF excerpts");

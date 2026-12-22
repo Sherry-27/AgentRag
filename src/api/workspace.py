@@ -1,5 +1,6 @@
 import hashlib
 import os
+from itertools import zip_longest
 from typing import Annotated
 from urllib.parse import quote
 
@@ -22,6 +23,10 @@ MAX_BYTES = 4 * 1024 * 1024
 class Question(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
     history: list[Annotated[str, Field(max_length=2000)]] = Field(default_factory=list, max_length=4)
+
+
+class Comparison(Question):
+    documents: Annotated[list[DocumentId], Field(min_length=2, max_length=2)]
 
 
 async def store(response: Response, user=Depends(auth.require_user)):
@@ -53,7 +58,7 @@ def prepare(pdf):
     return pages, chunks, vectors
 
 
-def find_and_answer(question, history, metadata, chunks, vectors):
+def find_and_answer(question, history, documents):
     import numpy as np
 
     from src.api.research import synthesize_answer
@@ -61,13 +66,22 @@ def find_and_answer(question, history, metadata, chunks, vectors):
 
     query = " ".join([*history[-1:], question])[:2500] if history else question
     vector = next(iter(embedding_model().query_embed(query)))
-    scores = vectors @ vector
-    matches = [
-        (f"{metadata['name']} (p.{chunks[index]['page']})", chunks[index]["text"])
-        for index in np.argsort(-scores, kind="stable")[:6]
-    ]
-    answer = synthesize_answer(question, history, matches)
+    ranked, citations = [], {}
+    comparing = len(documents) > 1
+    for number, (metadata, chunks, vectors) in enumerate(documents, 1):
+        prefix = f"PDF {number} · " if comparing else ""
+        matches = []
+        for index in np.argsort(-(vectors @ vector), kind="stable")[:6 // len(documents)]:
+            chunk = chunks[index]
+            page = chunk["page"]
+            label = f"{prefix}{metadata['name']} (p.{page})"
+            matches.append((label, chunk["text"]))
+            citations[label] = {"document": metadata["id"], "page": page, "label": label}
+        ranked.append(matches)
+    matches = [match for row in zip_longest(*ranked) for match in row if match is not None]
+    answer = synthesize_answer(question, history, matches, compare=comparing)
     answer["sources"] = list(dict.fromkeys(answer["sources"]))
+    answer["citations"] = [citations[label] for label in answer["sources"]]
     return answer
 
 
@@ -108,7 +122,7 @@ async def upload(file: UploadFile = File(...), storage=Depends(store)):
 
 
 @router.get("/documents/{identifier}/file")
-async def file(identifier: DocumentId, storage=Depends(store)):
+async def file(identifier: DocumentId, view: bool = False, storage=Depends(store)):
     try:
         metadata = await storage.metadata(identifier)
         pdf = await storage.file(identifier) if metadata else None
@@ -118,23 +132,38 @@ async def file(identifier: DocumentId, storage=Depends(store)):
         raise HTTPException(404, "PDF not found")
     return Response(pdf, media_type="application/pdf", headers={
         "Cache-Control": "private, no-store",
-        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(metadata["name"], safe=""),
+        "Content-Disposition": ("inline" if view else "attachment") + "; filename*=UTF-8''" + quote(metadata["name"], safe=""),
+        "X-Content-Type-Options": "nosniff",
     })
 
 
 @router.post("/documents/{identifier}/query", dependencies=[Depends(auth.require_origin)])
 async def query(identifier: DocumentId, body: Question, storage=Depends(store)):
+    return await answer_question([identifier], body, storage)
+
+
+@router.post("/compare", dependencies=[Depends(auth.require_origin)])
+async def compare(body: Comparison, storage=Depends(store)):
+    if len(set(body.documents)) != 2:
+        raise HTTPException(400, "Choose two different PDFs")
+    return await answer_question(body.documents, body, storage)
+
+
+async def answer_question(identifiers, body, storage):
     question = body.query.strip()
     if not question:
         raise HTTPException(400, "Query cannot be empty")
     try:
-        metadata = await storage.metadata(identifier)
-        if not metadata:
-            raise HTTPException(404, "PDF not found")
-        chunks, vectors = await storage.index(identifier)
+        documents = []
+        for identifier in identifiers:
+            metadata = await storage.metadata(identifier)
+            if not metadata:
+                raise HTTPException(404, "PDF not found")
+            chunks, vectors = await storage.index(identifier)
+            documents.append((metadata, chunks, vectors))
     except WorkspaceStorageError:
         raise HTTPException(503, "Private document storage is unavailable") from None
     try:
-        return await run_in_threadpool(find_and_answer, question, body.history, metadata, chunks, vectors)
+        return await run_in_threadpool(find_and_answer, question, body.history, documents)
     except (OSError, RuntimeError):
         raise HTTPException(503, "Document search is temporarily unavailable") from None

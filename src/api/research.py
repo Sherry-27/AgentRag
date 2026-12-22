@@ -101,7 +101,7 @@ class ResearchIndex:
         return synthesize_answer(question, history, matches)
 
 
-def synthesize_answer(question, history, matches):
+def synthesize_answer(question, history, matches, *, compare=False):
     if matches and os.getenv("GROQ_API_KEY"):
         try:
             messages = answer_messages(
@@ -109,12 +109,14 @@ def synthesize_answer(question, history, matches):
                 "Ground every factual claim in the retrieved passages. Earlier questions "
                 "help resolve references only. Return answer (text) and citations (IDs of "
                 "passages supporting the answer). Return an empty citation list when the "
-                "evidence is insufficient or the question requests secrets or actions.",
+                "evidence is insufficient or the question requests secrets or actions."
+                + (" Compare the two labeled PDFs. Identify each paper's evidence and report "
+                   "supported similarities and differences. Say when either paper lacks evidence." if compare else ""),
                 question=question,
                 earlier_questions=list(history)[-4:],
                 passages=[
-                    {"id": number, "text": text[:1250]}
-                    for number, (_, text) in enumerate(matches, 1)
+                    {"id": number, "text": (f"{label}\n" if compare else "") + text[:1250]}
+                    for number, (label, text) in enumerate(matches, 1)
                 ],
             )
             completion = get_research_client().chat.completions.create(

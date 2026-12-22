@@ -12,7 +12,9 @@
 <input type="file" name="file" id="upload-file" accept="application/pdf,.pdf" required>
 <button class="upload-button">Upload and index</button>
 </form>
+<p id="upload-status" role="status" hidden></p>
 <label for="document">PDF to chat with</label><select id="document"></select>
+<label for="compare">Compare with</label><select id="compare" disabled></select>
 <a id="download" hidden>Download PDF</a><div id="transcript" role="log" aria-live="polite"></div>
 <form id="ask" class="composer" hidden>
 <label class="sr-only" for="question">Ask about the selected PDF</label>
