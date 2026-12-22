@@ -1,23 +1,75 @@
-<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>My PDF workspace · AgentRAG</title><link rel="stylesheet" href="/chat-assets/chat.css">
-<script defer src="/chat-assets/workspace.js"></script></head>
-<body><main class="workspace">
-<a href="/">← AgentRAG chat</a><h1>My PDF workspace</h1>
-<p id="status" role="status">Checking sign-in…</p><div id="google"></div>
-<section id="private-area" hidden>
-<button class="upload-button" id="sign-out" type="button">Sign out</button>
-<form id="upload" class="workspace-form">
-<label for="upload-file">Add a PDF with selectable text (up to 4 MiB, 100 pages)</label>
-<input type="file" name="file" id="upload-file" accept="application/pdf,.pdf" required>
-<button class="upload-button">Upload and index</button>
-</form>
-<p id="upload-status" role="status" hidden></p>
-<label for="document">PDF to chat with</label><select id="document"></select>
-<label for="compare">Compare with</label><select id="compare" disabled></select>
-<a id="download" hidden>Download PDF</a><div id="transcript" role="log" aria-live="polite"></div>
-<form id="ask" class="composer" hidden>
-<label class="sr-only" for="question">Ask about the selected PDF</label>
-<textarea id="question" rows="1" maxlength="2000" placeholder="Ask a question or follow up…" required></textarea>
-<button class="send" aria-label="Send question">↑</button>
-</form></section></main></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f9f6">
+  <meta name="description" content="Ask questions about your PDFs, compare papers, and open their cited pages in your private AgentRAG workspace.">
+  <title>PDF workspace · AgentRAG</title>
+  <link rel="icon" type="image/png" href="/chat-assets/favicon.png">
+  <link rel="stylesheet" href="/chat-assets/workspace.css">
+  <script src="/chat-assets/workspace.js" defer></script>
+</head>
+<body>
+  <a class="workspace-skip" href="#main">Skip to content</a>
+  <header class="workspace-header">
+    <div class="workspace-width workspace-header-inner">
+      <a class="workspace-brand" href="/">
+        <img class="workspace-mark" src="/chat-assets/favicon.png" alt="" width="34" height="34">
+        <span>AgentRAG</span>
+      </a>
+      <nav aria-label="Main navigation">
+        <a class="workspace-back" href="/"><span aria-hidden="true">←</span> Back to chat</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="workspace-width workspace" id="main">
+    <div class="workspace-intro">
+      <h1>PDF workspace</h1>
+      <p>Ask questions about your PDFs, compare two papers, and open cited pages.</p>
+    </div>
+    <div class="workspace-account">
+      <p id="status" role="status">Checking sign-in…</p>
+      <div id="google"></div>
+      <noscript><p>Enable JavaScript to sign in and use the workspace.</p></noscript>
+    </div>
+
+    <section class="workspace-grid" id="private-area" aria-label="Private PDF workspace" hidden>
+      <section class="workspace-panel workspace-library" aria-labelledby="workspace-pdfs">
+        <div class="workspace-panel-heading">
+          <h2 id="workspace-pdfs">Your PDFs</h2>
+          <button class="workspace-quiet" id="sign-out" type="button">Sign out</button>
+        </div>
+        <form id="upload" class="workspace-upload">
+          <label for="upload-file">Add a PDF</label>
+          <input type="file" name="file" id="upload-file" accept="application/pdf,.pdf" aria-describedby="upload-help" required>
+          <p class="workspace-help" id="upload-help">Selectable text. Up to 4 MiB and 100 pages.</p>
+          <button class="workspace-primary" type="submit">Upload PDF</button>
+        </form>
+        <p class="workspace-help" id="upload-status" role="status" hidden></p>
+        <div class="workspace-selectors">
+          <label for="document">PDF to chat with</label>
+          <select id="document"></select>
+          <label for="compare">Compare with</label>
+          <select id="compare" disabled></select>
+          <a class="workspace-download" id="download" hidden>Download PDF</a>
+        </div>
+      </section>
+
+      <section class="workspace-panel workspace-conversation" aria-labelledby="workspace-conversation">
+        <div class="workspace-panel-heading">
+          <h2 id="workspace-conversation">Conversation</h2>
+        </div>
+        <p class="workspace-empty">Choose a PDF to start asking questions.</p>
+        <div id="transcript" role="log" aria-live="polite" aria-labelledby="workspace-conversation"></div>
+        <form id="ask" class="workspace-composer" hidden>
+          <label class="workspace-visually-hidden" for="question">Ask about the selected PDF</label>
+          <textarea id="question" rows="2" maxlength="2000" placeholder="Ask a question or follow up…" required></textarea>
+          <button class="workspace-primary workspace-send" type="submit" aria-label="Send question"><span aria-hidden="true">↑</span></button>
+        </form>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

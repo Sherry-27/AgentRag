@@ -27,7 +27,9 @@ def clean_environment(monkeypatch):
 def test_sample_routes():
     root = client.get("/")
     assert root.status_code == 200
-    assert "Ask your" in root.text
+    assert "Ask a PDF." in root.text
+    assert 'href="/workspace"' in root.text
+    assert 'href="/chat-assets/samples/returns.pdf#page=1"' in root.text
     assert "chat-assets/chat.js" in root.text
     assert client.get("/chat-assets/chat.css").status_code == 200
     assert client.get("/chat-assets/chat.js").status_code == 200

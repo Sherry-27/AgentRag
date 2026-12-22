@@ -3,12 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#faf9f6">
-  <meta name="description" content="Ask AgentRAG a question and see the documents behind its answer.">
-  <title>AgentRAG · Document chat</title>
+  <meta name="theme-color" content="#f8f9f6">
+  <meta name="description" content="Ask questions about PDFs, check page citations, and compare documents in your private AgentRAG workspace.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="AgentRAG — Chat with PDFs and check the source">
+  <meta property="og:description" content="Try a PDF question without signing in, or open a private workspace for your own documents.">
+  <title>AgentRAG — Chat with PDFs and check the source</title>
+  <link rel="icon" href="/chat-assets/favicon.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/chat-assets/chat.css">
   <script src="/chat-assets/library.js" defer></script>
   <script src="/chat-assets/chat.js" defer></script>
@@ -17,15 +21,18 @@
   <a class="skip" href="#composer-input">Skip to chat</a>
   <div class="app">
     <aside class="sidebar" id="sidebar">
-      <div class="brand"><span class="mark" aria-hidden="true">✳</span><span>AgentRAG</span></div>
-      <button type="button" class="new-chat" id="new-chat"><span aria-hidden="true">＋</span> New chat</button>
-      <button type="button" class="library-button" id="open-library">Documents <span id="library-total">—</span></button>
+      <div class="brand"><span class="mark" aria-hidden="true"></span><span>AgentRAG</span></div>
+      <div class="sidebar-actions">
+        <button type="button" class="new-chat" id="new-chat"><span aria-hidden="true">+</span> New chat</button>
+        <button type="button" class="library-button" id="open-library"><span class="sidebar-action-label"><span class="document-icon" aria-hidden="true"></span> Documents</span><span id="library-total">—</span></button>
+      </div>
       <section class="history" aria-label="Chat history">
         <h2>Chats</h2>
         <div id="chat-list"></div>
       </section>
       <div class="sidebar-footer">
-        <a href="/docs" target="_blank" rel="noopener">API documentation <span aria-hidden="true">↗</span></a>
+        <a href="https://github.com/Sherry-27/AgentRag" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
+        <a href="/docs" target="_blank" rel="noopener">API docs <span aria-hidden="true">↗</span></a>
       </div>
     </aside>
     <button type="button" class="scrim" id="scrim" aria-label="Close chat history" hidden></button>
@@ -33,21 +40,35 @@
       <header class="topbar">
         <div class="topbar-title">
           <button type="button" class="menu" id="menu" aria-expanded="false" aria-controls="sidebar" aria-label="Toggle chat history"><span aria-hidden="true">☰</span></button>
-          <span>Document chat</span>
+          <span class="topbar-label">Document chat</span>
+          <span class="mode" id="mode" role="status">Connecting…</span>
         </div>
-        <span class="mode" id="mode" role="status">Connecting…</span>
+        <a class="workspace-link" href="/workspace">Private workspace <span aria-hidden="true">↗</span></a>
       </header>
       <noscript><p class="noscript">Enable JavaScript to use the chat. The <a href="/docs">API documentation</a> is also available.</p></noscript>
       <section class="conversation" id="conversation" aria-label="Conversation">
         <div class="welcome" id="welcome">
-          <div class="hero-icon" aria-hidden="true"><span>✳</span></div>
-          <h1>Ask your <em>documents.</em></h1>
-          <p id="welcome-copy">Get an answer and see the sources behind it.</p>
-          <div class="suggestions" id="suggestions" aria-label="Suggested questions" hidden>
-            <button type="button" data-prompt="What is the returns window?"><span class="suggestion-icon" aria-hidden="true">↶</span><span>What is the returns window?</span><span class="arrow" aria-hidden="true">↗</span></button>
-            <button type="button" data-prompt="How long does standard shipping take?"><span class="suggestion-icon" aria-hidden="true">→</span><span>How long does shipping take?</span><span class="arrow" aria-hidden="true">↗</span></button>
-            <button type="button" data-prompt="When is support open?"><span class="suggestion-icon" aria-hidden="true">◷</span><span>When is support open?</span><span class="arrow" aria-hidden="true">↗</span></button>
+          <div class="welcome-intro">
+            <h1>Ask a PDF. <span>Check the source.</span></h1>
+            <p id="welcome-copy">Get answers with references to the original pages. Try the demo or sign in to use your own PDFs.</p>
           </div>
+          <section class="sample-answer" id="sample-answer" aria-labelledby="sample-answer-title" hidden>
+            <h2 id="sample-answer-title">Sample answer</h2>
+            <p>You have <strong>30 days from delivery</strong> to return an order.</p>
+            <a class="sample-citation" href="/chat-assets/samples/returns.pdf#page=1" target="_blank" rel="noopener">
+              <span class="citation-icon" aria-hidden="true"><span class="document-icon"></span></span>
+              <span>Sample returns policy <small>Page 1</small></span>
+              <span class="arrow" aria-hidden="true">↗</span>
+            </a>
+          </section>
+          <section class="suggestions" id="suggestions" aria-labelledby="sample-questions-title" hidden>
+            <h2 id="sample-questions-title">Try a sample question</h2>
+            <div class="suggestion-list">
+              <button type="button" data-prompt="What is the returns window?">What is the returns window? <span class="arrow" aria-hidden="true">→</span></button>
+              <button type="button" data-prompt="How long does standard shipping take?">How long does shipping take? <span class="arrow" aria-hidden="true">→</span></button>
+              <button type="button" data-prompt="When is support open?">When is support open? <span class="arrow" aria-hidden="true">→</span></button>
+            </div>
+          </section>
         </div>
         <button type="button" id="older" class="older" hidden>Show older messages</button>
         <div class="messages" id="messages" role="log" aria-live="polite" aria-label="Chat messages"></div>
@@ -60,10 +81,10 @@
         </details>
         <form class="composer" id="composer">
           <label class="sr-only" for="composer-input">Ask a question</label>
-          <textarea id="composer-input" rows="1" maxlength="2000" placeholder="Ask about your documents…" required></textarea>
+          <textarea id="composer-input" rows="1" maxlength="2000" placeholder="Type your question" required></textarea>
           <button class="send" id="send" type="submit" aria-label="Send question" disabled><span aria-hidden="true">↑</span></button>
         </form>
-        <p class="composer-note" id="composer-note">Answers include source references when available.</p>
+        <p class="composer-note" id="composer-note">Chats are saved in this browser.</p>
       </div>
     </main>
   </div>
@@ -78,7 +99,7 @@
     <fieldset id="library-scope">
       <legend>Search in</legend>
       <label><input type="radio" name="scope" value="sample" checked> Sample PDFs</label>
-      <label><input type="radio" name="scope" value="personal" disabled> My PDFs</label>
+      <label><input type="radio" name="scope" value="personal" disabled> On this device</label>
       <label><input type="radio" name="scope" value="research" disabled> Research PDFs</label>
     </fieldset>
     <section class="library-section" aria-labelledby="research-title">
@@ -93,7 +114,7 @@
           <button class="upload-button" type="submit">Unlock</button>
         </div>
       </form>
-      <p class="library-status" id="research-status" aria-live="polite">Unlock the private backend library to search the research PDFs.</p>
+      <p class="library-status" id="research-status" aria-live="polite">Enter your access key to search the research collection.</p>
       <label id="research-search" class="research-search" hidden>Find a file
         <input type="search" id="research-filter" placeholder="Search file names">
       </label>
@@ -101,7 +122,7 @@
     </section>
     <section class="library-section" aria-labelledby="personal-title">
       <div class="library-section-title">
-        <h3 id="personal-title">My PDFs</h3><a href="/workspace">Cloud workspace</a>
+        <h3 id="personal-title">On this device</h3><a href="/workspace">Private workspace</a>
         <button type="button" class="upload-button" id="add-pdfs">Add PDFs</button>
         <input class="sr-only" type="file" id="pdf-input" multiple accept=".pdf,application/pdf" tabindex="-1">
       </div>
@@ -113,7 +134,7 @@
       <h3 id="sample-title">Sample PDFs</h3>
       <ul id="sample-list" class="library-list"></ul>
     </section>
-    <p class="library-hint">PDFs and chats are saved in this browser. The server extracts the PDF text when you add a file.</p>
+    <p class="library-hint">PDFs added here are saved in this browser. Sign in to the private workspace to keep your PDFs with your account.</p>
   </dialog>
 </body>
 </html>

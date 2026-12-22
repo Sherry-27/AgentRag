@@ -9,6 +9,7 @@ const messages = byId("messages");
 const conversation = byId("conversation");
 const welcome = byId("welcome");
 const suggestions = byId("suggestions");
+const sampleAnswer = byId("sample-answer");
 const modeLabel = byId("mode");
 const menu = byId("menu");
 const scrim = byId("scrim");
@@ -56,7 +57,6 @@ function createMessage(message) {
     const icon = document.createElement("span");
     icon.className = "assistant-icon";
     icon.setAttribute("aria-hidden", "true");
-    icon.textContent = "✳";
     row.append(icon);
   }
   row.setAttribute("aria-label", message.role === "user" ? "Your question" : "AgentRAG");
@@ -68,7 +68,7 @@ function createMessage(message) {
   if (message.answerMode === "groq" || message.answerMode === "excerpts") {
     const provenance = document.createElement("span");
     provenance.className = "answer-mode";
-    provenance.textContent = message.answerMode === "groq" ? "Answer by Groq" : "Matched PDF excerpts";
+    provenance.textContent = message.answerMode === "groq" ? "Generated from the cited passages" : "Matched PDF excerpts";
     body.append(provenance);
   }
   if (message.sources?.length) {
@@ -77,7 +77,16 @@ function createMessage(message) {
     sources.setAttribute("aria-label", "Sources");
     for (const source of message.sources) {
       const entry = document.createElement("li");
-      entry.textContent = source;
+      const reference = message.sample && /^(.+) \(p\.(\d+)\)$/.exec(source);
+      const documentMatch = reference && catalog.find(({ title, pages }) => title === reference[1] && Number(reference[2]) > 0 && Number(reference[2]) <= pages);
+      if (documentMatch) {
+        const link = document.createElement("a");
+        link.href = documentMatch.url + "#page=" + reference[2];
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.textContent = source;
+        entry.append(link);
+      } else entry.textContent = source;
       sources.append(entry);
     }
     body.append(sources);
@@ -276,29 +285,29 @@ function lockResearch(message = "Research PDFs locked.", error = false) {
 }
 
 function displayMode() {
+  const showSample = scope === "sample" && mode === "sample";
+  suggestions.hidden = !showSample;
+  sampleAnswer.hidden = !showSample;
   if (scope === "research" && researchDocuments.length) {
     modeLabel.dataset.mode = "research";
     modeLabel.textContent = "Research PDFs · " + researchDocuments.length;
     input.placeholder = "Ask about the research PDFs…";
-    suggestions.hidden = true;
     byId("access").hidden = true;
-    byId("welcome-copy").textContent = "Search the private research library and see the relevant passages and page references.";
+    byId("welcome-copy").textContent = "Ask about the research collection. Answers reference the papers and pages they draw from.";
   } else if (scope === "personal" && personal.length) {
     modeLabel.dataset.mode = "personal";
     modeLabel.textContent = "My PDFs · " + personal.length;
     input.placeholder = "Ask about your PDFs…";
-    suggestions.hidden = true;
     byId("access").hidden = true;
-    byId("welcome-copy").textContent = "Find relevant passages from the PDFs saved in your browser.";
+    byId("welcome-copy").textContent = "Ask about the PDFs saved on this device and see which passages match.";
   } else if (mode) {
     modeLabel.dataset.mode = mode;
     modeLabel.textContent = mode === "sample" ? "Sample library" : "Document library";
-    suggestions.hidden = mode !== "sample";
     byId("access").hidden = mode !== "rag";
-    input.placeholder = mode === "sample" ? "Ask about the sample documents…" : "Ask about your documents…";
+    input.placeholder = mode === "sample" ? "Ask about the sample PDFs" : "Ask about your documents";
     byId("welcome-copy").textContent = mode === "sample"
-      ? "Explore the sample PDFs or add your own from Documents."
-      : "Get an answer and see the sources behind it.";
+      ? "Get answers with references to the original pages. Try the demo or sign in to use your own PDFs."
+      : "Ask a question and see which documents support the answer.";
   }
   if (!storageFailed) byId("composer-note").textContent = "Chats are saved in this browser.";
 }
@@ -313,6 +322,7 @@ async function loadLibrary() {
     libraryMessage("The sample list could not be loaded.", true);
   }
   renderLibrary();
+  if (catalog.length) renderMessages(false);
 }
 
 async function restore() {
@@ -488,6 +498,7 @@ async function ask(question, retry = false) {
     chat.messages.push({
       role: "assistant", text: data.answer,
       sources: Array.isArray(data.sources) ? data.sources : [],
+      sample: scopeAtSend === "sample" && mode === "sample",
       answerMode: data.answer_mode,
     });
   } catch (error) {
