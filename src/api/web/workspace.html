@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My PDF workspace · AgentRAG</title><link rel="stylesheet" href="/chat-assets/chat.css">
+<script defer src="/chat-assets/workspace.js"></script></head>
+<body><main class="workspace">
+<a href="/">← AgentRAG chat</a><h1>My PDF workspace</h1>
+<p id="status" role="status">Checking sign-in…</p><div id="google"></div>
+<section id="private-area" hidden>
+<button class="upload-button" id="sign-out" type="button">Sign out</button>
+<form id="upload" class="workspace-form">
+<label for="upload-file">Add a PDF with selectable text (up to 4 MiB, 100 pages)</label>
+<input type="file" name="file" id="upload-file" accept="application/pdf,.pdf" required>
+<button class="upload-button">Upload and index</button>
+</form>
+<label for="document">PDF to chat with</label><select id="document"></select>
+<a id="download" hidden>Download PDF</a><div id="transcript" role="log" aria-live="polite"></div>
+<form id="ask" class="composer" hidden>
+<label class="sr-only" for="question">Ask about the selected PDF</label>
+<textarea id="question" rows="1" maxlength="2000" placeholder="Ask a question or follow up…" required></textarea>
+<button class="send" aria-label="Send question">↑</button>
+</form></section></main></body></html>

@@ -155,3 +155,13 @@ textarea:focus-visible { outline: 0; }
 .research-list { max-height: 210px; overflow-y: auto; }
 
 .answer-mode { display: block; margin-top: 9px; color: var(--muted); font-size: 11px; }
+
+.workspace { max-width: 760px; margin: auto; padding: clamp(18px, 6vw, 56px); }
+.workspace h1 { font-size: clamp(42px, 8vw, 68px); margin: 20px 0 12px; }
+.workspace a { color: var(--accent); }
+.workspace-form { display: grid; justify-items: start; gap: 12px; padding: 16px; margin: 22px 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.workspace select { max-width: 100%; margin: 8px 12px 8px 0; padding: 8px; }
+#transcript { max-height: 45vh; overflow: auto; overflow-wrap: anywhere; }
+#transcript article { padding: 12px 0; border-bottom: 1px solid var(--border); white-space: pre-wrap; }
+#transcript small { display: block; color: var(--muted); padding-top: 6px; }
+#ask { margin-top: 18px; }

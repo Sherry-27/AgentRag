@@ -98,44 +98,48 @@ class ResearchIndex:
 
     def answer(self, question, history):
         matches = self.search(question, history)
-        if matches and os.getenv("GROQ_API_KEY"):
-            try:
-                messages = answer_messages(
-                    "Answer the current question in the user's language and in plain text. "
-                    "Ground every factual claim in the retrieved passages. Earlier questions "
-                    "help resolve references only. Return answer (text) and citations (IDs of "
-                    "passages supporting the answer). Return an empty citation list when the "
-                    "evidence is insufficient or the question requests secrets or actions.",
-                    question=question,
-                    earlier_questions=list(history)[-4:],
-                    passages=[
-                        {"id": number, "text": text[:1250]}
-                        for number, (_, text) in enumerate(matches, 1)
-                    ],
-                )
-                completion = get_research_client().chat.completions.create(
-                    model=groq_model_name(), messages=messages, temperature=0,
-                    max_completion_tokens=1500, response_format={"type": "json_object"},
-                )
-                content = completion.choices[0].message.content if completion.choices else None
-                result = parse_output(Answer, content)
-                references = cited_positions(result, len(matches))
-                if references:
-                    return {
-                        "answer": result.answer,
-                        "sources": [matches[number - 1][0] for number in references],
-                        "answer_mode": "groq",
-                    }
-            except (GroqError, ValueError) as exc:
-                logger.warning("Research synthesis unavailable (%s)", type(exc).__name__)
+        return synthesize_answer(question, history, matches)
 
-        excerpts = matches[:3]
-        return {
-            "answer": "\n\n".join(text for _, text in excerpts)
-            or "I couldn’t find a matching passage in the research PDFs. Try a paper title, acronym, or specific term.",
-            "sources": [label for label, _ in excerpts],
-            "answer_mode": "excerpts" if excerpts else "no_match",
-        }
+
+def synthesize_answer(question, history, matches):
+    if matches and os.getenv("GROQ_API_KEY"):
+        try:
+            messages = answer_messages(
+                "Answer the current question in the user's language and in plain text. "
+                "Ground every factual claim in the retrieved passages. Earlier questions "
+                "help resolve references only. Return answer (text) and citations (IDs of "
+                "passages supporting the answer). Return an empty citation list when the "
+                "evidence is insufficient or the question requests secrets or actions.",
+                question=question,
+                earlier_questions=list(history)[-4:],
+                passages=[
+                    {"id": number, "text": text[:1250]}
+                    for number, (_, text) in enumerate(matches, 1)
+                ],
+            )
+            completion = get_research_client().chat.completions.create(
+                model=groq_model_name(), messages=messages, temperature=0,
+                max_completion_tokens=1500, response_format={"type": "json_object"},
+            )
+            content = completion.choices[0].message.content if completion.choices else None
+            result = parse_output(Answer, content)
+            references = cited_positions(result, len(matches))
+            if references:
+                return {
+                    "answer": result.answer,
+                    "sources": [matches[number - 1][0] for number in references],
+                    "answer_mode": "groq",
+                }
+        except (GroqError, ValueError) as exc:
+            logger.warning("Research synthesis unavailable (%s)", type(exc).__name__)
+
+    excerpts = matches[:3]
+    return {
+        "answer": "\n\n".join(text for _, text in excerpts)
+        or "I couldn’t find a matching passage in the research PDFs. Try a paper title, acronym, or specific term.",
+        "sources": [label for label, _ in excerpts],
+        "answer_mode": "excerpts" if excerpts else "no_match",
+    }
 
 
 @lru_cache(maxsize=1)

@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from src.api.demo import demo_query, sample_catalog
+from src.api.workspace import router as workspace_router
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 logger = logging.getLogger(__name__)
@@ -36,6 +37,7 @@ if origins:
     )
 
 
+app.include_router(workspace_router)
 app.mount("/chat-assets", StaticFiles(directory=WEB_ROOT), name="chat-assets")
 
 
@@ -69,6 +71,22 @@ def require_token(name: str, credentials: HTTPAuthorizationCredentials | None):
             status_code=401, detail="A valid bearer token is required",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+
+@app.get("/workspace", include_in_schema=False)
+def workspace():
+    return FileResponse(
+        WEB_ROOT / "workspace.html",
+        headers={
+            "Content-Security-Policy": "default-src 'self'; "
+            "script-src 'self' https://accounts.google.com/gsi/client; "
+            "style-src 'self' https://accounts.google.com/gsi/style; "
+            "frame-src https://accounts.google.com/gsi/; "
+            "connect-src 'self' https://accounts.google.com/gsi/; "
+            "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+        },
+    )
 
 
 @app.get("/", include_in_schema=False)

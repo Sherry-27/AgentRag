@@ -59,3 +59,24 @@ python -m pytest -q
 ```
 
 The suite covers LangGraph routing, API and Qdrant integration, authenticated ingestion, and application behavior for direct and retrieved-text prompt injection. Groq responses and embedding outputs are simulated. Production model behavior needs a separate run with real provider credentials and representative test documents. `requirements-evaluation.txt` provides the optional RAGAS dependencies. Supply your own reference questions and answers before reporting evaluation scores.
+
+## Private Google workspace
+
+The `/workspace` page supports Google sign-in, private PDF upload and download,
+page-aware chunking, BGE embeddings, and Groq answers over a selected document.
+Original PDFs and their indexes are stored in private Vercel Blob under the
+verified Google account's workspace. The current chat lasts for the page session.
+
+Configure these server variables to enable the workspace:
+
+- `GOOGLE_CLIENT_ID`: a Google OAuth **Web application** client with the site
+  origin under **Authorized JavaScript origins**. Register the app in Google
+  Auth Platform first. The Google client secret is unnecessary for this flow.
+- `WORKSPACE_SESSION_SECRET`: a randomly generated server-side secret.
+- `BLOB_READ_WRITE_TOKEN` or `BLOB_STORE_ID` with Vercel OIDC: a linked private
+  Blob store.
+- `GROQ_API_KEY`: enables generated answers. Without it, matching excerpts are
+  returned. Only snippets relevant to a question are sent to Groq.
+
+`WORKSPACE_PUBLIC_ORIGIN` overrides the default production origin. The upload
+endpoint accepts selectable-text PDFs up to 4 MiB and 100 pages.
