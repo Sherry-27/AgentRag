@@ -14,6 +14,10 @@ const modeLabel = byId("mode");
 const menu = byId("menu");
 const scrim = byId("scrim");
 const chatList = byId("chat-list");
+const chatFilter = byId("chat-filter");
+const chatOptions = byId("chat-options");
+const chatActions = byId("chat-actions");
+const stopAnswer = byId("stop-answer");
 const token = byId("token");
 const library = byId("library");
 const libraryStatus = byId("library-status");
@@ -25,6 +29,8 @@ let personal = [];
 let catalog = [];
 let scope = "sample";
 let storageFailed = false;
+let chatMutation = false;
+let showArchive = false;
 let researchKey = "";
 let researchDocuments = [];
 const researchSession = "agentrag-research-session";
@@ -48,6 +54,21 @@ function setDrawer(open, returnFocus = false) {
 
 function updateSend() {
   send.disabled = Boolean(pending) || !input.value.trim();
+  send.hidden = Boolean(pending);
+  stopAnswer.hidden = !pending;
+  chatActions.disabled = Boolean(pending);
+}
+
+function chatTitle(chat) {
+  return chat.title || chat.messages.find((message) => message.role === "user")?.text || "New chat";
+}
+
+function messageText(message) {
+  return message.sources?.length ? `${message.text}\n\nSources\n${message.sources.map((source) => `- ${source}`).join("\n")}` : message.text;
+}
+
+function announce(message) {
+  byId("chat-feedback").textContent = message;
 }
 
 function createMessage(message) {
@@ -91,13 +112,33 @@ function createMessage(message) {
     }
     body.append(sources);
   }
-  if (message.retry) {
-    const retry = document.createElement("button");
-    retry.type = "button";
-    retry.className = "retry";
-    retry.textContent = "Try again";
-    retry.addEventListener("click", () => ask(message.retry, true));
-    body.append(retry);
+  if (message.role === "assistant" && (!message.error || message.retry)) {
+    const actions = document.createElement("div");
+    actions.className = "message-actions";
+    if (!message.error) {
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.textContent = "Copy answer";
+      copy.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(messageText(message));
+          copy.textContent = "Copied";
+          announce("Answer copied.");
+        } catch {
+          copy.textContent = "Copy unavailable";
+          announce("Clipboard access was unavailable.");
+        }
+      });
+      actions.append(copy);
+    }
+    if (message.retry || message.regenerate) {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.textContent = message.error ? "Try again" : "Regenerate";
+      retry.addEventListener("click", () => ask(message.retry || message.regenerate, true));
+      actions.append(retry);
+    }
+    body.append(actions);
   }
   row.append(body);
   return row;
@@ -108,6 +149,7 @@ function createPending() {
   row.classList.add("pending");
   const body = row.querySelector(".message-body");
   body.querySelector("p").className = "sr-only";
+  body.querySelector(".message-actions")?.remove();
   for (let index = 0; index < 3; index += 1) {
     const dot = document.createElement("span");
     dot.className = "dot";
@@ -334,7 +376,7 @@ async function restore() {
     chats.push(...newChats.filter((chat) => chat.messages.length));
     chats.sort((a, b) => b.updated - a.updated);
     personal = savedPdfs;
-    const availableChat = chats.find((chat) => researchKey || !researchHistory(chat));
+    const availableChat = chats.find((chat) => !chat.archived && (researchKey || !researchHistory(chat)));
     if (!activeChat.messages.length && availableChat) activeChat = availableChat;
     if (personal.length && savedSettings.some((setting) => setting.id === "scope" && setting.value === "personal")) {
       scope = "personal";
@@ -387,28 +429,45 @@ async function addPdfs(files) {
 
 function renderChats() {
   chatList.replaceChildren();
-  for (const chat of chats) {
-    if (!researchKey && researchHistory(chat)) continue;
+  const activeTitle = byId("active-chat-title");
+  const currentTitle = activeChat.messages.length ? chatTitle(activeChat) : "Document chat";
+  activeTitle.textContent = currentTitle;
+  activeTitle.title = currentTitle;
+  const available = chats.filter((chat) => chat.messages.length && Boolean(chat.archived) === showArchive && (researchKey || !researchHistory(chat)));
+  const query = chatFilter.value.trim().toLowerCase();
+  chatFilter.hidden = !available.length;
+  let matches = 0;
+  for (const chat of available) {
+    const title = chatTitle(chat);
+    if (query && !title.toLowerCase().includes(query) && !chat.messages.some(({ text }) => text.toLowerCase().includes(query))) continue;
+    matches += 1;
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = chat.messages[0].text;
-    button.title = chat.messages[0].text;
+    button.textContent = title;
+    button.title = title;
     button.setAttribute("aria-current", String(chat === activeChat));
     button.addEventListener("click", () => switchChat(chat));
     chatList.append(button);
   }
+  const empty = byId("chat-empty");
+  empty.hidden = matches > 0 || (!showArchive && (!query || !available.length));
+  empty.textContent = query && available.length ? "No matching chats." : "No archived chats.";
 }
 
 function renderMessages(scrollToEnd = true) {
   const hasMessages = activeChat.messages.length > 0;
+  chatActions.hidden = !hasMessages;
   welcome.hidden = hasMessages;
   older.hidden = activeChat.messages.length <= visibleMessages;
   const previousHeight = conversation.scrollHeight;
   const previousTop = conversation.scrollTop;
   const entries = activeChat.messages.slice(-visibleMessages);
-  messages.replaceChildren(...entries.map((entry, index) =>
-    createMessage(index === entries.length - 1 ? entry : { ...entry, retry: undefined })
-  ));
+  messages.replaceChildren(...entries.map((entry, index) => {
+    const isLast = index === entries.length - 1 && !pending;
+    const prior = entries[index - 1];
+    const regenerate = isLast && entry.role === "assistant" && !entry.error && prior?.role === "user" ? prior.text : undefined;
+    return createMessage({ ...entry, retry: isLast ? entry.retry : undefined, regenerate });
+  }));
   if (pending?.chat === activeChat) messages.append(createPending());
   conversation.scrollTop = scrollToEnd
     ? (hasMessages ? conversation.scrollHeight : 0)
@@ -416,16 +475,20 @@ function renderMessages(scrollToEnd = true) {
   updateSend();
 }
 
-function switchChat(chat) {
+function cancelAnswer() {
   if (pending) {
     const cancelled = pending;
     cancelled.controller.abort();
     pending = undefined;
     cancelled.chat.messages.push({
-      role: "assistant", text: "This answer was interrupted.", error: true, retry: cancelled.question,
+      role: "assistant", text: "Answer stopped.", error: true, retry: cancelled.question,
     });
     saveChat(cancelled.chat);
   }
+}
+
+function switchChat(chat) {
+  cancelAnswer();
   activeChat = chat;
   const lastQuestion = chat.messages.findLast((entry) => entry.role === "user");
   if (lastQuestion?.scope && lastQuestion.scope !== scope) setScope(lastQuestion.scope);
@@ -440,7 +503,15 @@ function switchChat(chat) {
 async function ask(question, retry = false) {
   if (pending || !question) return;
   const chat = activeChat;
-  if (retry) chat.messages.pop();
+  if (retry) {
+    const previous = chat.messages.at(-2);
+    if (previous?.role !== "user" || chat.messages.at(-1)?.role !== "assistant") return;
+    if (previous.scope && previous.scope !== scope) {
+      setScope(previous.scope);
+      if (scope !== previous.scope) return;
+    }
+    chat.messages.pop();
+  }
   else chat.messages.push({ role: "user", text: question, scope });
   if (!chats.includes(chat)) chats.unshift(chat);
   input.value = "";
@@ -538,6 +609,123 @@ form.addEventListener("submit", (event) => {
   event.preventDefault();
   ask(input.value.trim());
 });
+stopAnswer.addEventListener("click", () => {
+  cancelAnswer();
+  renderMessages();
+  input.focus();
+});
+chatFilter.addEventListener("input", renderChats);
+function setArchiveView(archived) {
+  showArchive = archived;
+  const toggle = byId("show-archive");
+  toggle.setAttribute("aria-pressed", String(archived));
+  toggle.textContent = archived ? "Back to chats" : "Archive";
+  byId("history-title").textContent = archived ? "Archived chats" : "Chats";
+  chatFilter.value = "";
+  renderChats();
+}
+byId("show-archive").addEventListener("click", () => setArchiveView(!showArchive));
+chatActions.addEventListener("click", () => {
+  byId("chat-name").value = chatTitle(activeChat).slice(0, 100);
+  byId("confirm-delete").hidden = true;
+  byId("chat-dialog-error").hidden = true;
+  byId("archive-chat").textContent = activeChat.archived ? "Unarchive chat" : "Archive chat";
+  chatOptions.showModal();
+});
+byId("rename-chat").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (chatMutation) return;
+  const field = byId("chat-name");
+  const title = field.value.trim();
+  if (!title) { field.focus(); return; }
+  const chat = activeChat;
+  const oldTitle = chat.title;
+  const button = event.submitter;
+  chatMutation = true;
+  button.disabled = true;
+  chat.title = title;
+  try {
+    await agentLibrary.save("chats", chat);
+    renderChats();
+    chatOptions.close();
+    announce("Chat title saved.");
+  } catch {
+    chat.title = oldTitle;
+    chatDialogError("Could not save the title. Try again.");
+  } finally {
+    chatMutation = false;
+    button.disabled = false;
+  }
+});
+byId("export-chat").addEventListener("click", () => {
+  const title = chatTitle(activeChat);
+  const transcript = activeChat.messages.map((message) => `## ${message.role === "user" ? "You" : "AgentRAG"}\n\n${messageText(message)}`);
+  const url = URL.createObjectURL(new Blob([`# ${title}\n\n${transcript.join("\n\n")}\n`], { type: "text/markdown;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = (title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 64) || "agentrag-chat") + ".md";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  announce("Chat exported.");
+});
+byId("archive-chat").addEventListener("click", async (event) => {
+  if (chatMutation) return;
+  const chat = activeChat;
+  const archived = !chat.archived;
+  const button = event.currentTarget;
+  chatMutation = true;
+  button.disabled = true;
+  try {
+    await agentLibrary.save("chats", { ...chat, archived });
+    chat.archived = archived;
+    chatOptions.close();
+    setArchiveView(false);
+    if (archived && activeChat === chat) switchChat(makeChat());
+    announce(archived ? "Chat archived." : "Chat restored.");
+  } catch {
+    chatDialogError("Could not update the archive. Try again.");
+  } finally {
+    chatMutation = false;
+    button.disabled = false;
+  }
+});
+byId("delete-chat").addEventListener("click", () => {
+  byId("confirm-delete").hidden = false;
+  byId("cancel-delete").focus();
+});
+byId("cancel-delete").addEventListener("click", () => {
+  byId("confirm-delete").hidden = true;
+  byId("delete-chat").focus();
+});
+byId("confirm-delete").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (chatMutation) return;
+  const chat = activeChat;
+  const button = event.submitter;
+  chatMutation = true;
+  button.disabled = true;
+  try {
+    await agentLibrary.remove("chats", chat.id);
+    const index = chats.indexOf(chat);
+    if (index >= 0) chats.splice(index, 1);
+    chatOptions.close();
+    if (activeChat === chat) switchChat(makeChat());
+    else renderChats();
+    announce("Chat deleted.");
+  } catch {
+    chatDialogError("Could not delete this chat. Try again.");
+  } finally {
+    chatMutation = false;
+    button.disabled = false;
+  }
+});
+
+function chatDialogError(message) {
+  const error = byId("chat-dialog-error");
+  error.textContent = message;
+  error.hidden = false;
+}
+
 input.addEventListener("input", updateSend);
 input.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -549,10 +737,19 @@ suggestions.addEventListener("click", (event) => {
   const suggestion = event.target.closest("button[data-prompt]");
   if (suggestion) ask(suggestion.dataset.prompt);
 });
-byId("new-chat").addEventListener("click", () => switchChat(makeChat()));
+byId("new-chat").addEventListener("click", () => {
+  setArchiveView(false);
+  switchChat(makeChat());
+});
 menu.addEventListener("click", () => setDrawer(menu.getAttribute("aria-expanded") !== "true"));
 scrim.addEventListener("click", () => setDrawer(false, true));
 document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !library.open && !chatOptions.open && !chatFilter.hidden) {
+    event.preventDefault();
+    if (menu.getClientRects().length) setDrawer(true);
+    chatFilter.focus();
+    chatFilter.select();
+  }
   if (event.key === "Escape" && menu.getAttribute("aria-expanded") === "true") setDrawer(false, true);
 });
 byId("open-library").addEventListener("click", () => {

@@ -30,6 +30,8 @@ def test_sample_routes():
     assert "Ask a PDF." in root.text
     assert 'href="/workspace"' in root.text
     assert 'href="/chat-assets/samples/returns.pdf#page=1"' in root.text
+    assert 'id="chat-options"' in root.text
+    assert client.get("/chat-assets/theme.css").status_code == 200
     assert "chat-assets/chat.js" in root.text
     assert client.get("/chat-assets/chat.css").status_code == 200
     assert client.get("/chat-assets/chat.js").status_code == 200

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f8f9f6">
+  <meta name="theme-color" content="#121110">
   <meta name="description" content="Ask questions about PDFs, check page citations, and compare documents in your private AgentRAG workspace.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="AgentRAG — Chat with PDFs and check the source">
@@ -13,6 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/chat-assets/theme.css">
   <link rel="stylesheet" href="/chat-assets/chat.css">
   <script src="/chat-assets/library.js" defer></script>
   <script src="/chat-assets/chat.js" defer></script>
@@ -27,8 +28,11 @@
         <button type="button" class="library-button" id="open-library"><span class="sidebar-action-label"><span class="document-icon" aria-hidden="true"></span> Documents</span><span id="library-total">—</span></button>
       </div>
       <section class="history" aria-label="Chat history">
-        <h2>Chats</h2>
+        <div class="history-heading"><h2 id="history-title">Chats</h2><button id="show-archive" class="history-toggle" type="button" aria-pressed="false">Archive</button></div>
+        <label class="sr-only" for="chat-filter">Search chats</label>
+        <input id="chat-filter" class="chat-filter" type="search" placeholder="Search chats" autocomplete="off" aria-keyshortcuts="Control+K Meta+K" title="Search chats (Ctrl or ⌘ + K)" hidden>
         <div id="chat-list"></div>
+        <p id="chat-empty" class="chat-empty" hidden>No matching chats.</p>
       </section>
       <div class="sidebar-footer">
         <a href="https://github.com/Sherry-27/AgentRag" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
@@ -40,10 +44,14 @@
       <header class="topbar">
         <div class="topbar-title">
           <button type="button" class="menu" id="menu" aria-expanded="false" aria-controls="sidebar" aria-label="Toggle chat history"><span aria-hidden="true">☰</span></button>
-          <span class="topbar-label">Document chat</span>
+          <img class="mobile-mark" src="/chat-assets/favicon.png" alt="AgentRAG" width="23" height="23">
+          <span class="topbar-label" id="active-chat-title">Document chat</span>
           <span class="mode" id="mode" role="status">Connecting…</span>
         </div>
-        <a class="workspace-link" href="/workspace">Private workspace <span aria-hidden="true">↗</span></a>
+        <div class="topbar-actions">
+          <button class="quiet-button" type="button" id="chat-actions" aria-haspopup="dialog" hidden><span aria-hidden="true">···</span><span class="sr-only">Chat options</span></button>
+          <a class="workspace-link" href="/workspace">Private workspace <span aria-hidden="true">↗</span></a>
+        </div>
       </header>
       <noscript><p class="noscript">Enable JavaScript to use the chat. The <a href="/docs">API documentation</a> is also available.</p></noscript>
       <section class="conversation" id="conversation" aria-label="Conversation">
@@ -82,12 +90,29 @@
         <form class="composer" id="composer">
           <label class="sr-only" for="composer-input">Ask a question</label>
           <textarea id="composer-input" rows="1" maxlength="2000" placeholder="Type your question" required></textarea>
+          <button class="quiet-button stop-answer" id="stop-answer" type="button" hidden>Stop</button>
           <button class="send" id="send" type="submit" aria-label="Send question" disabled><span aria-hidden="true">↑</span></button>
         </form>
         <p class="composer-note" id="composer-note">Chats are saved in this browser.</p>
       </div>
     </main>
   </div>
+  <p class="sr-only" role="status" id="chat-feedback"></p>
+  <dialog class="chat-dialog" id="chat-options" aria-labelledby="chat-options-title">
+    <div class="chat-dialog-heading"><h2 id="chat-options-title">Chat options</h2><form method="dialog"><button class="quiet-button" type="submit" aria-label="Close chat options">×</button></form></div>
+    <form id="rename-chat" class="chat-dialog-form">
+      <label for="chat-name">Chat title</label>
+      <div><input id="chat-name" maxlength="100" required><button type="submit" class="quiet-button">Save title</button></div>
+    </form>
+    <button type="button" class="quiet-button dialog-action" id="export-chat">Download Markdown</button>
+    <button type="button" class="quiet-button dialog-action" id="archive-chat">Archive chat</button>
+    <button type="button" class="quiet-button dialog-action danger" id="delete-chat">Delete chat</button>
+    <form id="confirm-delete" class="chat-dialog-form" hidden>
+      <p>Delete this chat from this browser?</p>
+      <div><button type="button" class="quiet-button" id="cancel-delete">Cancel</button><button type="submit" class="quiet-button danger">Delete permanently</button></div>
+    </form>
+    <p class="chat-dialog-error" role="alert" id="chat-dialog-error" hidden></p>
+  </dialog>
   <dialog class="library-dialog" id="library" aria-labelledby="library-title">
     <div class="library-header">
       <div>

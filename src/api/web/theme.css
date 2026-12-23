@@ -1,0 +1,17 @@
+/* Shared colors for the chat and the private workspace. */
+:root {
+  color-scheme: dark;
+  --canvas: #121110;
+  --sidebar: #181614;
+  --surface: #201d1a;
+  --raised: #29231f;
+  --ink: #f7f1e9;
+  --muted: #bcb0a3;
+  --border: #39312a;
+  --control-border: #786355;
+  --accent: #ffa365;
+  --accent-hover: #ffb381;
+  --accent-pale: #35261c;
+  --on-accent: #201308;
+  --danger: #ff9f98;
+}
