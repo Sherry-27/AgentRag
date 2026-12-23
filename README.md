@@ -81,5 +81,5 @@ Configure these server variables to enable the workspace:
 - `GROQ_API_KEY`: enables generated answers. Without it, matching excerpts are
   returned. Only snippets relevant to a question are sent to Groq.
 
-`WORKSPACE_PUBLIC_ORIGIN` overrides the default production origin. The upload
+`WORKSPACE_PUBLIC_ORIGIN` overrides the default production origins (`https://tryagentrag.vercel.app` and `https://agentrag-kappa.vercel.app`). The upload
 endpoint accepts selectable-text PDFs up to 4 MiB and 100 pages.

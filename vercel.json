@@ -1,14 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "fastapi",
-  "redirects": [
-    {
-      "source": "/workspace",
-      "has": [{ "type": "host", "value": "tryagentrag\\.vercel\\.app" }],
-      "destination": "https://agentrag-kappa.vercel.app/workspace",
-      "permanent": false
-    }
-  ],
   "functions": {
     "app.py": { "maxDuration": 60, "includeFiles": "src/api/research_data/index.json" }
   }

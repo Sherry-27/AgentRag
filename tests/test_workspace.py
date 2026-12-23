@@ -8,6 +8,21 @@ from src.api import workspace, workspace_auth
 from src.retrieval import embeddings
 
 
+def test_vercel_workspace_origins(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.delenv("WORKSPACE_PUBLIC_ORIGIN", raising=False)
+    client = TestClient(app)
+    endpoint = "/workspace/api/sign-out"
+    for origin in ("https://tryagentrag.vercel.app", "https://agentrag-kappa.vercel.app"):
+        assert client.post(endpoint, headers={"Origin": origin}).status_code == 200
+    assert client.post(endpoint).status_code == 403
+    assert client.post(endpoint, headers={"Origin": "https://other.vercel.app"}).status_code == 403
+
+    monkeypatch.setenv("WORKSPACE_PUBLIC_ORIGIN", "https://workspace.example.com")
+    assert client.post(endpoint, headers={"Origin": "https://workspace.example.com"}).status_code == 200
+    assert client.post(endpoint, headers={"Origin": "https://tryagentrag.vercel.app"}).status_code == 403
+
+
 def test_workspace_sign_in_and_document_isolation(monkeypatch):
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "fixture.apps.googleusercontent.com")
     monkeypatch.setenv("WORKSPACE_SESSION_SECRET", "test-session-secret")

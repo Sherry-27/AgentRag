@@ -10,6 +10,10 @@ SESSION_AGE = 7 * 24 * 3600
 NONCE_AGE = 10 * 60
 NONCE_COOKIE = "agentrag_google_nonce"
 SESSION_COOKIE = "agentrag_workspace"
+VERCEL_WORKSPACE_ORIGINS = {
+    "https://tryagentrag.vercel.app",
+    "https://agentrag-kappa.vercel.app",
+}
 
 
 class GoogleCredential(BaseModel):
@@ -57,10 +61,14 @@ def require_user(request: Request):
 
 
 def require_origin(request: Request):
-    expected = os.getenv("WORKSPACE_PUBLIC_ORIGIN") or (
-        "https://agentrag-kappa.vercel.app" if os.getenv("VERCEL") else str(request.base_url).rstrip("/")
-    )
-    if request.headers.get("origin") != expected:
+    configured_origin = os.getenv("WORKSPACE_PUBLIC_ORIGIN")
+    if configured_origin:
+        allowed = {configured_origin}
+    elif os.getenv("VERCEL"):
+        allowed = VERCEL_WORKSPACE_ORIGINS
+    else:
+        allowed = {str(request.base_url).rstrip("/")}
+    if request.headers.get("origin") not in allowed:
         raise HTTPException(403, "Invalid request origin")
 
 
